@@ -26,6 +26,10 @@ const {
   resolveActivationFee,
   isCopyEngineActive,
   attachSettingsToUser,
+  defaultModeForTier,
+  isModeAllowedForTier,
+  resolveDeploymentPercent,
+  VALID_COPY_MODES,
 } = require('../utils/user-settings');
 
 // All wallet routes require authentication
@@ -206,63 +210,91 @@ router.get('/copy-engine', (req, res) => {
 router.post('/copy-activation', (req, res) => {
   try {
     const settings = parseSettingsJson(req.user.settings_json);
-    const copyTrade = normalizeCopyTrade(settings.copyTrade);
+    let copyTrade = normalizeCopyTrade(settings.copyTrade);
+    const requestedMode = (req.body && req.body.mode) ? String(req.body.mode) : null;
 
     if (isCopyEngineActive(copyTrade)) {
       return res.status(400).json({ error: 'Copy engine is already active.', code: 'ALREADY_ACTIVE' });
     }
-    if (copyTrade.feePaid) {
-      return res.status(400).json({ error: 'Activation fee already authorized. Awaiting account manager clearance.', code: 'PENDING_CLEARANCE' });
+
+    if (requestedMode) {
+      if (!VALID_COPY_MODES.includes(requestedMode) || requestedMode === 'disabled') {
+        return res.status(400).json({ error: 'Invalid copy strategy.', code: 'INVALID_MODE' });
+      }
+      if (!isModeAllowedForTier(requestedMode, req.user.tier)) {
+        return res.status(403).json({ error: 'This strategy requires a higher membership tier.', code: 'TIER_LOCKED' });
+      }
+      copyTrade = normalizeCopyTrade({ ...copyTrade, mode: requestedMode, enabled: true });
     }
+
     if (copyTrade.mode === 'disabled' || !copyTrade.enabled) {
-      return res.status(403).json({ error: 'No institutional strategy assigned yet. Contact your account manager.', code: 'NOT_ASSIGNED' });
+      const fallback = defaultModeForTier(req.user.tier);
+      copyTrade = normalizeCopyTrade({ ...copyTrade, mode: fallback, enabled: true });
     }
 
     const fee = resolveActivationFee(copyTrade, req.user.tier);
     const wallet = db.wallets.findByUser(req.user.id);
     if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
-    if (wallet.balance < fee) {
-      return res.status(400).json({
-        error: `Insufficient balance. Engine activation requires $${fee.toLocaleString()}.`,
-        code: 'INSUFFICIENT_BALANCE',
-        activationFee: fee,
-        balance: wallet.balance,
-      });
+
+    const now = new Date().toISOString();
+    let before = wallet.balance;
+    let after = wallet.balance;
+    let charged = 0;
+
+    if (copyTrade.feePaid) {
+      // Already paid (legacy pending clearance) — go live without a second debit
+    } else {
+      if (wallet.balance < fee) {
+        return res.status(400).json({
+          error: `Insufficient balance. ${copyTrade.mode.replace('_', ' ')} activation requires $${fee.toLocaleString()}.`,
+          code: 'INSUFFICIENT_BALANCE',
+          activationFee: fee,
+          balance: wallet.balance,
+        });
+      }
+      const debited = db.wallets.debitBalance(req.user.id, fee);
+      before = debited.before;
+      after = debited.after;
+      charged = fee;
     }
 
-    const { before, after } = db.wallets.debitBalance(req.user.id, fee);
-    const now = new Date().toISOString();
     const nextCopy = normalizeCopyTrade({
       ...copyTrade,
+      enabled: true,
       feePaid: true,
-      feePaidAt: now,
-      activationRequestedAt: now,
-      activated: false,
+      feePaidAt: copyTrade.feePaidAt || now,
+      activationRequestedAt: copyTrade.activationRequestedAt || now,
+      activated: true,
+      activationFee: fee,
+      percent: resolveDeploymentPercent(copyTrade, req.user.tier),
     });
     const merged = mergeSettings(req.user.settings_json, { copyTrade: nextCopy });
     db.users.updateSettings(req.user.id, merged);
 
-    db.transactions.create({
-      userId: req.user.id,
-      type: 'copy_activation_fee',
-      amount: fee,
-      status: 'completed',
-      method: 'wallet',
-      balanceBefore: before,
-      balanceAfter: after,
-      notes: `Institutional copy engine activation fee — pending clearance`,
-    });
+    if (charged > 0) {
+      db.transactions.create({
+        userId: req.user.id,
+        type: 'copy_activation_fee',
+        amount: charged,
+        status: 'completed',
+        method: 'wallet',
+        balanceBefore: before,
+        balanceAfter: after,
+        notes: `Copy trading activation — ${copyTrade.mode} ($${charged})`,
+      });
+    }
 
-    db.audit.log(req.user.id, 'copy_activation_fee_paid', { fee, tier: req.user.tier }, 'info');
+    db.audit.log(req.user.id, 'copy_activation_live', { fee: charged, mode: nextCopy.mode, tier: req.user.tier }, 'info');
 
     const updatedUser = attachSettingsToUser(db.users.findById(req.user.id));
     res.json({
       ok: true,
-      fee,
+      fee: charged,
+      activationFee: fee,
       balance: after,
       copyTrade: updatedUser.copyTrade,
-      status: 'pending_clearance',
-      message: 'Activation fee authorized. Your account manager will enable live execution.',
+      status: 'active',
+      message: 'Copy engine is live. Daily execution is now running.',
     });
   } catch (err) {
     console.error('Copy activation error:', err);

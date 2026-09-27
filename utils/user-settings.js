@@ -10,14 +10,62 @@ const VALID_COPY_MODES = [
   'aggressive',
 ];
 
-/** Tier-based institutional engine activation fees (USD) */
-const ACTIVATION_FEES_BY_TIER = {
-  bronze:   9500,
-  silver:   24500,
-  gold:     49500,
-  platinum: 99500,
-  diamond:  249500,
+/** One-time activation fee per copy strategy (USD) */
+const ACTIVATION_FEES_BY_MODE = {
+  scalping:       560,
+  mean_reversion: 980,
+  momentum:       1680,
+  breakout:       2850,
+  multi:          4200,
+  aggressive:     6000,
 };
+
+/** Fallback when no strategy is selected */
+const ACTIVATION_FEES_BY_TIER = {
+  bronze:   560,
+  silver:   980,
+  gold:     1680,
+  platinum: 2850,
+  diamond:  6000,
+};
+
+/** Position size (% of wallet) increases with each allocation node */
+const DEPLOYMENT_WEIGHT_BY_TIER = {
+  bronze:   10,
+  silver:   18,
+  gold:     28,
+  platinum: 40,
+  diamond:  55,
+};
+
+const MODE_MIN_TIER = {
+  scalping:       'bronze',
+  mean_reversion: 'silver',
+  momentum:       'gold',
+  breakout:       'platinum',
+  multi:          'gold',
+  aggressive:     'platinum',
+};
+
+const TIER_RANK = { bronze: 0, silver: 1, gold: 2, platinum: 3, diamond: 4 };
+
+function defaultModeForTier(tier = 'gold') {
+  const map = {
+    bronze: 'scalping',
+    silver: 'mean_reversion',
+    gold: 'momentum',
+    platinum: 'breakout',
+    diamond: 'multi',
+  };
+  return map[tier] || 'scalping';
+}
+
+function isModeAllowedForTier(mode, tier = 'gold') {
+  if (!mode || mode === 'disabled' || !VALID_COPY_MODES.includes(mode)) return false;
+  const min = MODE_MIN_TIER[mode];
+  if (!min) return false;
+  return (TIER_RANK[tier] ?? 0) >= (TIER_RANK[min] ?? 0);
+}
 
 const DEFAULT_COPY_TRADE = {
   enabled: false,
@@ -74,8 +122,21 @@ function normalizeCopyTrade(input, existing = {}) {
 
 function resolveActivationFee(copyTrade, tier = 'gold') {
   const ct = normalizeCopyTrade(copyTrade);
-  if (ct.activationFee) return ct.activationFee;
+  if (ct.mode && ct.mode !== 'disabled' && ACTIVATION_FEES_BY_MODE[ct.mode]) {
+    return ACTIVATION_FEES_BY_MODE[ct.mode];
+  }
+  const stored = parseFloat(ct.activationFee);
+  if (Number.isFinite(stored) && stored >= 560 && stored <= 6000) return stored;
   return ACTIVATION_FEES_BY_TIER[tier] || ACTIVATION_FEES_BY_TIER.gold;
+}
+
+function resolveDeploymentPercent(copyTrade, tier = 'gold') {
+  const nodeWeight = DEPLOYMENT_WEIGHT_BY_TIER[tier] || DEPLOYMENT_WEIGHT_BY_TIER.gold;
+  const admin = parseFloat(copyTrade && copyTrade.percent);
+  if (Number.isFinite(admin) && admin > 0 && admin !== 15) {
+    return Math.max(nodeWeight, Math.min(80, admin));
+  }
+  return nodeWeight;
 }
 
 function isCopyEngineActive(copyTrade) {
@@ -119,11 +180,17 @@ function attachSettingsToUser(row) {
 module.exports = {
   VALID_COPY_MODES,
   ACTIVATION_FEES_BY_TIER,
+  ACTIVATION_FEES_BY_MODE,
+  DEPLOYMENT_WEIGHT_BY_TIER,
+  MODE_MIN_TIER,
   DEFAULT_COPY_TRADE,
   parseSettingsJson,
   normalizeCopyTrade,
   mergeSettings,
   attachSettingsToUser,
   resolveActivationFee,
+  resolveDeploymentPercent,
   isCopyEngineActive,
+  defaultModeForTier,
+  isModeAllowedForTier,
 };
