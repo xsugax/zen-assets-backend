@@ -171,9 +171,10 @@ app.get('/api/health', async (req, res) => {
     console.error('[HEALTH] DB check failed:', e.message);
   }
   const emailService = require('./services/email');
+  const hasBrevo = typeof emailService.hasBrevo === 'function' && emailService.hasBrevo();
   const hasResend = !!(process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.startsWith('re_placeholder'));
   const hasSmtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-  const emailDriver = hasResend ? 'resend' : hasSmtp ? 'smtp' : 'none';
+  const emailDriver = hasBrevo ? 'brevo' : hasResend ? 'resend' : hasSmtp ? 'smtp' : 'none';
   const emailEnabled = emailService.hasRealEmailDriver();
   const cronEnabled = process.env.EARNINGS_CRON_ENABLED === 'true';
   const status = dbOk ? 'ok' : 'degraded';

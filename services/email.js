@@ -530,6 +530,7 @@ async function sendSessionSignIn(user, details = {}) {
 
 module.exports = {
   send,
+  hasBrevo,
   hasRealEmailDriver,
   getResendDomainStatus,
   sendWelcome,
