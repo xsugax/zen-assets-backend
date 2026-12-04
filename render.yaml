@@ -30,10 +30,12 @@ services:
         value: /data/zen_assets.db
       - key: EARNINGS_CRON_ENABLED
         value: "true"
+      - key: BREVO_API_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM_ADDR
-        value: noreply@zenassets.tech
+        value: thezenassets@gmail.com
       - key: EMAIL_FROM_NAME
         value: ZEN ASSETS
       - key: EMAIL_REPLY_TO

@@ -27,18 +27,25 @@ function normalizeRecipients(to) {
 }
 
 // ─ Validate email configuration on startup ────────────────
+function hasBrevo() {
+  const key = process.env.BREVO_API_KEY;
+  return !!(key && key !== 'your_brevo_api_key' && !key.startsWith('xkeysib-placeholder'));
+}
+
 function validateEmailConfig() {
   const hasResend = process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.startsWith('re_placeholder');
   const hasSmtp = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS;
 
-  if (!hasResend && !hasSmtp) {
-    console.warn('\n⚠ [EMAIL CONFIG] WARNING: No email driver configured!');
-    console.warn('  → Set RESEND_API_KEY for Resend (https://resend.com)');
-    console.warn('  → Or set SMTP_HOST, SMTP_USER, SMTP_PASS for Gmail\n');
+  if (hasBrevo()) {
+    console.log(`[EMAIL CONFIG] ✓ Brevo API enabled → FROM: ${FROM_EMAIL}`);
   } else if (hasResend) {
     console.log(`[EMAIL CONFIG] ✓ Resend API enabled → FROM: ${FROM_EMAIL}`);
   } else if (hasSmtp) {
     console.log(`[EMAIL CONFIG] ✓ SMTP enabled (${process.env.SMTP_USER}) → FROM: ${FROM_EMAIL}`);
+  } else {
+    console.warn('\n⚠ [EMAIL CONFIG] WARNING: No email driver configured!');
+    console.warn('  → Set BREVO_API_KEY for Brevo (https://app.brevo.com)');
+    console.warn('  → Or set RESEND_API_KEY / SMTP_HOST, SMTP_USER, SMTP_PASS\n');
   }
 }
 validateEmailConfig();
@@ -62,6 +69,16 @@ function getTransport() {
 }
 
 // â”€â”€ Shared HTML wrapper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+function codeBlock(label, code) {
+  const spaced = escapeHtml(String(code)).split('').join('&nbsp;');
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0">
+    <tr><td align="center" style="background:#14120e;border:1px solid #9a7b4f;padding:28px 16px">
+      <div style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9a7b4f;margin-bottom:14px">${escapeHtml(label)}</div>
+      <div style="font-family:Consolas,Courier New,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#f4efe4">${spaced}</div>
+    </td></tr>
+  </table>`;
+}
+
 function wrap(title, body) {
   return `<!DOCTYPE html>
 <html>
@@ -69,37 +86,33 @@ function wrap(title, body) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body{margin:0;padding:0;background:#0a0f1e;font-family:'Segoe UI',Arial,sans-serif;color:#e0e0e0}
-  .container{max-width:600px;margin:40px auto;background:#111827;border-radius:12px;overflow:hidden;border:1px solid #1f2937}
-  .header{background:linear-gradient(135deg,#0f1729,#1a2a4a);padding:32px;text-align:center;border-bottom:1px solid #1f2937}
-  .header h1{margin:0;font-size:22px;color:#ffffff;letter-spacing:1px}
-  .header .logo{font-size:28px;font-weight:800;color:${BRAND};letter-spacing:2px;margin-bottom:8px}
-  .body{padding:32px}
-  .alert{background:#1f2937;border-left:4px solid ${BRAND};padding:16px 20px;border-radius:0 8px 8px 0;margin:20px 0}
-  .amount{font-size:36px;font-weight:800;color:${BRAND};text-align:center;padding:24px 0}
-  .stat{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #1f2937;font-size:14px}
-  .stat:last-child{border-bottom:none}
-  .stat .label{color:#9ca3af}
-  .stat .value{color:#ffffff;font-weight:600}
-  .btn{display:inline-block;background:linear-gradient(135deg,${BRAND},#0099bb);color:#000;text-decoration:none;padding:14px 32px;border-radius:8px;font-weight:700;margin:20px 0}
-  .footer{background:#0d1117;padding:20px;text-align:center;font-size:12px;color:#4b5563;border-top:1px solid #1f2937}
-  .status-approved{color:#10b981;font-weight:700}
-  .status-rejected{color:#ef4444;font-weight:700}
-  .status-pending{color:#f59e0b;font-weight:700}
+  .alert{background:#14120e;border-left:3px solid #9a7b4f;padding:14px 18px;margin:20px 0}
+  .amount{font-size:32px;font-weight:600;color:#f4efe4;text-align:center;padding:18px 0;font-family:Georgia,serif}
+  .stat{padding:8px 0;border-bottom:1px solid rgba(154,123,79,0.35);font-size:14px}
+  .stat .label{color:#8d867a}
+  .stat .value{color:#f7f1e6;font-weight:600;float:right}
+  .btn{display:inline-block;background:#9a7b4f;color:#14120e;text-decoration:none;padding:12px 22px;font-weight:700;font-family:Arial,sans-serif;margin:18px 0}
+  .status-approved{color:#8fbfa8;font-weight:700}
+  .status-rejected{color:#d08080;font-weight:700}
+  .status-pending{color:#d4a574;font-weight:700}
 </style>
 </head>
-<body>
-<div class="container">
-  <div class="header">
-    <div class="logo">ZEN ASSETS</div>
-    <h1>${title}</h1>
-  </div>
-  <div class="body">${body}</div>
-  <div class="footer">
-    &copy; ${new Date().getFullYear()} ZEN ASSETS &mdash; This is an automated message, please do not reply.<br>
-    <a href="https://zenassets.tech" style="color:${BRAND};text-decoration:none">zenassets.tech</a>
-  </div>
-</div>
+<body style="margin:0;padding:0;background:#07080c;font-family:Georgia,'Times New Roman',serif;color:#e7e1d6">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#07080c;padding:32px 12px">
+  <tr><td align="center">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#10141c;border:1px solid #9a7b4f">
+      <tr><td style="padding:28px 32px 18px;border-bottom:1px solid #9a7b4f">
+        <div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.28em;text-transform:uppercase;color:#9a7b4f">ZEN ASSETS</div>
+        <h1 style="margin:10px 0 0;font-size:26px;font-weight:500;letter-spacing:-0.02em;color:#f7f1e6">${title}</h1>
+      </td></tr>
+      <tr><td style="padding:28px 32px 8px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#d7d0c4">${body}</td></tr>
+      <tr><td style="padding:18px 32px 28px;border-top:1px solid rgba(154,123,79,0.45);font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#8d867a">
+        This notice was sent for one account only. ZEN ASSETS will never ask for your password by email.<br>
+        <a href="https://zenassets.tech" style="color:#c4a36a;text-decoration:none">zenassets.tech</a>
+      </td></tr>
+    </table>
+  </td></tr>
+</table>
 </body>
 </html>`;
 }
@@ -108,7 +121,39 @@ function hasRealEmailDriver() {
   const resendKey = process.env.RESEND_API_KEY;
   const hasResend = resendKey && !resendKey.startsWith('re_placeholder');
   const hasSmtp = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-  return hasResend || hasSmtp;
+  return hasBrevo() || hasResend || hasSmtp;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function sendViaBrevo({ subject, html, text }, recipients) {
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': process.env.BREVO_API_KEY,
+    },
+    body: JSON.stringify({
+      sender: { name: FROM_NAME, email: FROM_EMAIL },
+      to: recipients.map((email) => ({ email })),
+      replyTo: { email: REPLY_TO },
+      subject,
+      htmlContent: html,
+      textContent: text || undefined,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || response.statusText || 'Brevo request failed');
+  }
+  return data.messageId || 'sent';
 }
 
 // Safe send wrapper — tries Resend → SMTP → console (dev only)
@@ -132,7 +177,18 @@ async function send({ to, subject, html, text }) {
     text: text || undefined,
   };
 
-  // Path 1: Resend API
+  // Path 1: Brevo transactional API
+  if (hasBrevo()) {
+    try {
+      const id = await sendViaBrevo(mailPayload, recipients);
+      console.log(`[EMAIL/Brevo] OK "${subject}" -> ${recipients.join(', ')} (id: ${id})`);
+      return { ok: true, driver: 'brevo', id };
+    } catch (err) {
+      console.error(`[EMAIL/Brevo] FAIL "${subject}" -> ${recipients.join(', ')}:`, err.message);
+    }
+  }
+
+  // Path 2: Resend API
   const resendKey = process.env.RESEND_API_KEY;
   if (resendKey && !resendKey.startsWith('re_placeholder')) {
     try {
@@ -372,27 +428,34 @@ async function sendEmailVerification(user, code) {
 }
 
 // Login OTP (sent on every sign-in attempt after password is validated)
-async function sendLoginOTP(user, code, ip = 'Unknown') {
+async function sendLoginOTP(user, code, ip = 'Unknown', device = 'This browser') {
+  const account = user.email;
+  const name = user.full_name || 'Client';
+  const when = new Date().toUTCString();
+  const text = [
+    `Sign-in code for ${account}`,
+    `Code: ${code}`,
+    'This code expires in 10 minutes.',
+    `Device: ${device}`,
+    `Network: ${ip}`,
+    `Time: ${when}`,
+    'If you did not try to sign in, ignore this email.',
+  ].join('\n');
   return send({
-    to: user.email,
-    subject: `[${code}] ZEN ASSETS \u2014 Login Verification Code`,
-    html: wrap('Login Verification', `
-      <p>Hi <strong>${user.full_name || user.email}</strong>,</p>
-      <p>A sign-in attempt was detected on your account. Use the code below to complete authentication.</p>
-      <div style="text-align:center;margin:32px 0">
-        <div style="display:inline-block;background:#0f1729;border:2px solid #d4a574;border-radius:16px;padding:28px 56px">
-          <div style="font-size:11px;color:#9ca3af;letter-spacing:3px;text-transform:uppercase;margin-bottom:12px">Login Code</div>
-          <div style="font-size:48px;font-weight:800;letter-spacing:16px;color:#d4a574;font-family:'Courier New',monospace">${code}</div>
-        </div>
-      </div>
+    to: account,
+    subject: `Your ZEN ASSETS sign-in code`,
+    text,
+    html: wrap('Sign-in code', `
+      <p style="margin:0 0 8px">Hello ${escapeHtml(name)},</p>
+      <p style="margin:0">Enter this code to finish signing in to <strong>${escapeHtml(account)}</strong>. It works once and expires in 10 minutes.</p>
+      ${codeBlock('Account sign-in code', code)}
       <div class="alert">
-        <div class="stat"><span class="label">Expires in</span><span class="value">10 minutes</span></div>
-        <div class="stat"><span class="label">IP Address</span><span class="value">${ip}</span></div>
-        <div class="stat"><span class="label">Time</span><span class="value">${new Date().toUTCString()}</span></div>
+        <div class="stat"><span class="label">Account</span><span class="value">${escapeHtml(account)}</span></div>
+        <div class="stat"><span class="label">Device</span><span class="value">${escapeHtml(device)}</span></div>
+        <div class="stat"><span class="label">Network</span><span class="value">${escapeHtml(ip)}</span></div>
+        <div class="stat"><span class="label">Time</span><span class="value">${escapeHtml(when)}</span></div>
       </div>
-      <div class="alert" style="border-left-color:#ef4444;margin-top:16px">
-        <p style="margin:0;color:#ef4444;font-weight:700;font-size:14px">âš \ufe0f Wasn't you? Change your password immediately and contact support.</p>
-      </div>
+      <p style="color:#8d867a;font-size:13px">If you did not try to sign in, do not enter this code. The session will not open.</p>
     `),
   });
 }
@@ -424,6 +487,47 @@ async function sendPasswordReset(user, code, ip = 'Unknown') {
   });
 }
 
+async function sendSessionSignIn(user, details = {}) {
+  const account = user.email;
+  const name = user.full_name || 'Client';
+  const when = details.time || new Date().toUTCString();
+  const device = details.device || 'This browser';
+  const ip = details.ip || 'Unavailable';
+  const text = [
+    `Sign-in notice for ${name}`,
+    `Account: ${account}`,
+    `Time: ${when}`,
+    `Device: ${device}`,
+    `Network: ${ip}`,
+    '',
+    details.remembered
+      ? 'This device was kept signed in. The session stays on this device until you sign out.'
+      : 'This session ends when the browser closes.',
+    'If you did not sign in, change your password.',
+  ].join('\n');
+
+  return send({
+    to: account,
+    subject: `Sign-in notice — ${account}`,
+    text,
+    html: wrap('Sign-in notice', `
+      <p>Hello <strong>${escapeHtml(name)}</strong>,</p>
+      <p>A sign-in just opened a session for this account only.</p>
+      <div class="alert">
+        <div class="stat"><span class="label">Account</span><span class="value">${escapeHtml(account)}</span></div>
+        <div class="stat"><span class="label">Time</span><span class="value">${escapeHtml(when)}</span></div>
+        <div class="stat"><span class="label">Device</span><span class="value">${escapeHtml(device)}</span></div>
+        <div class="stat"><span class="label">Network</span><span class="value">${escapeHtml(ip)}</span></div>
+        <div class="stat"><span class="label">Session</span><span class="value">This browser only</span></div>
+      </div>
+      <p>${details.remembered
+        ? 'This device was kept signed in. The session stays on this device until you sign out.'
+        : 'This session ends when the browser closes. It is not saved on the device.'}</p>
+      <p style="color:#9ca3af;font-size:13px">If you did not sign in to this account, change the password before the next visit.</p>
+    `),
+  });
+}
+
 module.exports = {
   send,
   hasRealEmailDriver,
@@ -436,4 +540,5 @@ module.exports = {
   sendEmailVerification,
   sendLoginOTP,
   sendPasswordReset,
+  sendSessionSignIn,
 };

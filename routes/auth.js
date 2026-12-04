@@ -19,6 +19,36 @@ const otpService = require('../services/otp');
 const { emailsDisabled } = require('../config/email-config');
 const { attachSettingsToUser } = require('../utils/user-settings');
 
+function wantsRemember(value) {
+  return value === true || value === 'true' || value === 1 || value === '1';
+}
+
+async function sendLoginChallenge(user, req) {
+  const code = otpService.generate();
+  db.otpCodes.create(user.id, code, 'login_otp', 10);
+  const device = String((req.body && req.body.deviceName) || req.get('user-agent') || 'This browser').slice(0, 180);
+  const sent = await emailService.sendLoginOTP(user, code, req.ip || 'Unavailable', device);
+  return sent;
+}
+
+async function notifyKeptSession(user, req) {
+  if (!wantsRemember(req.body && req.body.rememberMe)) return;
+  const device = String((req.body && req.body.deviceName) || req.get('user-agent') || 'This browser').slice(0, 180);
+  try {
+    const result = await emailService.sendSessionSignIn(user, {
+      ip: req.ip || 'Unavailable',
+      device,
+      time: new Date().toUTCString(),
+      remembered: true,
+    });
+    if (!result.ok) {
+      console.warn(`[AUTH/LOGIN] Sign-in notice not delivered for ${user.email}: ${result.error || result.driver}`);
+    }
+  } catch (err) {
+    console.warn(`[AUTH/LOGIN] Sign-in notice failed for ${user.email}: ${err.message}`);
+  }
+}
+
 function clientUser(row) {
   const u = attachSettingsToUser(row);
   return {
@@ -221,8 +251,15 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    // Skip email verification check (pre-verified on registration)
-    // Password already validated above
+    if (!wantsRemember(req.body && req.body.rememberMe)) {
+      const sent = await sendLoginChallenge(user, req);
+      if (!sent.ok) {
+        console.error(`[AUTH/LOGIN] Code email failed for ${email}:`, sent.error || sent.driver);
+        return res.status(503).json({ error: 'Could not send the sign-in code. Please try again shortly.' });
+      }
+      console.log(`[AUTH/LOGIN] Sign-in code sent to ${email}`);
+      return res.json({ success: true, needsLoginCode: true, userId: user.id, email: user.email });
+    }
 
     const creds = issueAuthCredentials(user.id, user.role, req);
     db.users.updateLogin(user.id);
@@ -232,6 +269,7 @@ router.post('/login', async (req, res) => {
     
 
     console.log(`[AUTH/LOGIN] ✓ Success: ${email} from IP: ${req.ip}`);
+    await notifyKeptSession(user, req);
 
     res.json({
       success: true,
@@ -616,12 +654,20 @@ router.post('/pin-login', async (req, res) => {
       });
     }
 
-    // PIN login skips OTP for convenience
+    if (!wantsRemember(req.body && req.body.rememberMe)) {
+      const sent = await sendLoginChallenge(user, req);
+      if (!sent.ok) {
+        return res.status(503).json({ error: 'Could not send the sign-in code. Please try again shortly.' });
+      }
+      return res.json({ success: true, needsLoginCode: true, userId: user.id, email: user.email });
+    }
+
     const creds = issueAuthCredentials(user.id, user.role, req);
     db.users.updateLogin(user.id);
 
     const wallet = db.wallets.findByUser(user.id);
     db.audit.log(user.id, 'auth.pin_login', { ip: req.ip }, 'info', req.ip);
+    await notifyKeptSession(user, req);
 
     res.json({
       success: true,
