@@ -84,12 +84,13 @@ function generateToken(userId, role) {
 /** Create access JWT + DB session + refresh token for a login event */
 function issueAuthCredentials(userId, role, req) {
   const { token, jti, expiresAt } = generateToken(userId, role);
+  const refreshWindow = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   db.sessions.create({
     userId,
     tokenJti: jti,
     ipAddress: req.ip || '',
     userAgent: req.headers['user-agent'] || '',
-    expiresAt,
+    expiresAt: refreshWindow,
   });
   const { refreshToken, expiresAt: refreshExpiresAt } = db.refreshTokens.create({
     userId,

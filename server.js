@@ -19,6 +19,7 @@ const PORT = parseInt(process.env.PORT, 10) || 4000;
 
 // ── Initialise Database ─────────────────────────────────────
 db.init();
+require('./services/tenant-store').init();
 
 // Clean up expired sessions and OTP codes every hour
 setInterval(() => { db.sessions.cleanup(); db.otpCodes.cleanup(); }, 60 * 60 * 1000);
@@ -82,6 +83,8 @@ const allowedOrigins = [
   'http://localhost:5500',
   'http://127.0.0.1:5500',
   'http://localhost:8080',
+  'http://localhost:8771',
+  'http://127.0.0.1:8771',
 ];
 if (process.env.FRONTEND_URL && !allowedOrigins.includes(process.env.FRONTEND_URL)) {
   allowedOrigins.push(process.env.FRONTEND_URL);
@@ -103,7 +106,7 @@ app.use(cors({
     callback(new Error('CORS: Origin not allowed'));
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
@@ -120,7 +123,7 @@ app.set('trust proxy', 1);
 // ── Global Rate Limiter ─────────────────────────────────────
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,  // 15 minutes
-  max: 300,                    // 300 requests per window
+  max: 2000,                   // desk polling plus account actions
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests. Please try again later.' },
@@ -209,6 +212,7 @@ const walletRoutes = require('./routes/wallet');
 const tradesRoutes = require('./routes/trades');
 const kycRoutes    = require('./routes/kyc');
 const notifRoutes  = require('./routes/notifications');
+const platformRoutes = require('./routes/platform');
 
 // Apply stricter rate limit to auth endpoints
 app.use('/api/auth/login', authLimiter);
@@ -223,6 +227,7 @@ app.use('/api/wallet', walletRoutes);
 app.use('/api/trades', tradesRoutes);
 app.use('/api/kyc',    kycRoutes);
 app.use('/api/notifications', notifRoutes);
+app.use('/api/platform', platformRoutes);
 
 // ── 404 Handler ─────────────────────────────────────────────
 app.use('/api/*', (req, res) => {

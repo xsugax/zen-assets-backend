@@ -18,6 +18,7 @@ const emailService = require('../services/email');
 const otpService = require('../services/otp');
 const { emailsDisabled } = require('../config/email-config');
 const { attachSettingsToUser } = require('../utils/user-settings');
+const { resolvePlan } = require('../utils/plan-catalog');
 
 function wantsRemember(value) {
   return value === true || value === 'true' || value === 1 || value === '1';
@@ -51,12 +52,15 @@ async function notifyKeptSession(user, req) {
 
 function clientUser(row) {
   const u = attachSettingsToUser(row);
+  const plan = resolvePlan(u.settings && u.settings.planId);
   return {
     id: u.id,
     email: u.email,
     fullName: u.full_name,
     role: u.role,
     tier: u.tier,
+    planId: plan ? plan.id : null,
+    planName: plan ? plan.name : null,
     status: u.status,
     kycStatus: u.kyc_status,
     copyTrade: u.copyTrade,
@@ -144,13 +148,21 @@ router.post('/register', async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 12);
 
     const { VALID_TIERS } = require('../utils/validators');
-    const tierNorm = String(tier).toLowerCase();
+    const chosen = resolvePlan(req.body.planId);
+    const tierNorm = chosen ? chosen.tier : String(tier).toLowerCase();
     if (!VALID_TIERS.includes(tierNorm)) {
       return res.status(400).json({ error: `Invalid tier. Choose: ${VALID_TIERS.join(', ')}` });
     }
 
-    // Create user with email pre-verified (no email verification step)
-    const userId = db.users.create({ email, passwordHash, fullName, tier: tierNorm, email_verified: 1 });
+    const userId = db.users.create({ email, passwordHash, fullName, tier: tierNorm, emailVerified: 0 });
+    const tenant = require('../services/tenant-store');
+    const broker = tenant.findBrokerBySlug((req.body && req.body.broker) || 'zen-assets') || tenant.findBrokerById(tenant.ZEN_ID);
+    db.raw().prepare('UPDATE users SET broker_id = ? WHERE id = ?').run(broker.id, userId);
+    if (chosen) {
+      const settings = db.users.getSettings(userId);
+      settings.planId = chosen.id;
+      db.users.updateSettings(userId, settings);
+    }
 
     // Set PIN (hashed)
     const pinHash = await bcrypt.hash(pin, 10);
@@ -173,24 +185,29 @@ router.post('/register', async (req, res) => {
       });
     }
 
-    // Audit
-    db.audit.log(userId, 'user.registered', { email, tier, depositAmount }, 'info', req.ip);
+    db.audit.log(userId, 'user.registered', { email, tier: tierNorm, planId: chosen ? chosen.id : null, depositAmount }, 'info', req.ip);
 
-    // Get user and issue token immediately
+    const code = otpService.generate();
+    db.otpCodes.create(userId, code, 'email_verify', 15);
     const user = db.users.findById(userId);
-    const creds = issueAuthCredentials(userId, 'user', req);
-    const wallet = db.wallets.findByUser(userId);
-    
-    db.audit.log(userId, 'auth.login', { method: 'register' }, 'info', req.ip);
+    const sent = await emailService.sendEmailVerification(user, code);
+    if (!sent.ok) {
+      db.raw().prepare('DELETE FROM wallets WHERE user_id = ?').run(userId);
+      db.raw().prepare('DELETE FROM otp_codes WHERE user_id = ?').run(userId);
+      db.users.delete(userId);
+      console.error('[AUTH] Verification email failed:', email, sent.error || 'unknown');
+      return res.status(503).json({ error: 'Could not send the verification code. Please try again shortly.' });
+    }
 
-    res.status(201).json({
+    const payload = {
       success: true,
-      token: creds.token,
-      refreshToken: creds.refreshToken,
-      expiresIn: creds.expiresIn,
-      user: clientUser(user),
-      wallet: wallet ? { balance: wallet.balance, initialDeposit: wallet.initial_deposit, totalDeposited: wallet.total_deposited, totalWithdrawn: wallet.total_withdrawn, totalEarned: wallet.total_earned } : null,
-    });
+      needsVerification: true,
+      userId,
+      email: user.email,
+    };
+    if (process.env.NODE_ENV !== 'production') payload.devCode = code;
+
+    res.status(201).json(payload);
   } catch (err) {
     if (err.status === 503) return res.status(503).json({ error: err.message, code: err.code });
     console.error('Register error:', err);
@@ -249,6 +266,15 @@ router.post('/login', async (req, res) => {
       // Add small delay to prevent brute force (100-300ms)
       await new Promise(resolve => setTimeout(resolve, Math.random() * 200 + 100));
       return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    if (!user.email_verified) {
+      return res.status(403).json({
+        error: 'Please verify your email before signing in.',
+        code: 'EMAIL_NOT_VERIFIED',
+        userId: user.id,
+        needsVerification: true,
+      });
     }
 
     if (!wantsRemember(req.body && req.body.rememberMe)) {
@@ -342,6 +368,7 @@ router.get('/me', authenticate, (req, res) => {
   } catch (_) { /* trades optional */ }
 
   const userWithSettings = attachSettingsToUser(req.user);
+  const plan = resolvePlan(userWithSettings.settings && userWithSettings.settings.planId);
   res.json({
     user: {
       id: userWithSettings.id,
@@ -349,6 +376,8 @@ router.get('/me', authenticate, (req, res) => {
       fullName: userWithSettings.full_name,
       role: userWithSettings.role,
       tier: userWithSettings.tier,
+      planId: plan ? plan.id : null,
+      planName: plan ? plan.name : null,
       status: userWithSettings.status,
       kycStatus: userWithSettings.kyc_status,
       createdAt: userWithSettings.created_at,
@@ -467,7 +496,7 @@ router.post('/verify-email', async (req, res) => {
       token: creds.token,
       refreshToken: creds.refreshToken,
       expiresIn: creds.expiresIn,
-      user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, tier: user.tier, status: user.status, kycStatus: user.kyc_status },
+      user: clientUser(user),
       wallet: wallet ? { balance: wallet.balance, initialDeposit: wallet.initial_deposit, totalDeposited: wallet.total_deposited, totalWithdrawn: wallet.total_withdrawn, totalEarned: wallet.total_earned } : null,
     });
   } catch (err) {
@@ -500,7 +529,7 @@ router.post('/verify-login-otp', async (req, res) => {
       token: creds.token,
       refreshToken: creds.refreshToken,
       expiresIn: creds.expiresIn,
-      user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, tier: user.tier, status: user.status, kycStatus: user.kyc_status },
+      user: clientUser(user),
       wallet: wallet ? { balance: wallet.balance, initialDeposit: wallet.initial_deposit, totalDeposited: wallet.total_deposited, totalWithdrawn: wallet.total_withdrawn, totalEarned: wallet.total_earned } : null,
     });
   } catch (err) {

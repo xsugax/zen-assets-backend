@@ -40,6 +40,11 @@ router.get('/', (req, res) => {
   const wallet = db.wallets.findByUser(req.user.id);
   if (!wallet) return res.status(404).json({ error: 'Wallet not found' });
 
+  const pendingRows = db.transactions.listByUser(req.user.id, { page: 1, limit: 100, type: 'deposit' });
+  const pendingDeposits = (pendingRows.transactions || [])
+    .filter((tx) => tx.status === 'pending')
+    .reduce((sum, tx) => sum + Math.abs(Number(tx.amount) || 0), 0);
+
   res.json({
     ok: true,
     balance: wallet.balance,
@@ -49,6 +54,7 @@ router.get('/', (req, res) => {
     totalEarned: wallet.total_earned,
     totalClaimed: wallet.total_claimed,
     pendingEarnings: wallet.pending_earnings,
+    pendingDeposits,
     updatedAt: wallet.updated_at,
   });
 });
@@ -63,7 +69,7 @@ router.get('/transactions', (req, res) => {
 });
 
 // ── Request Deposit ─────────────────────────────────────────
-router.post('/deposit', (req, res) => {
+router.post('/deposit', async (req, res) => {
   try {
     const { amount, method, reference = '' } = req.body;
 
@@ -76,6 +82,7 @@ router.post('/deposit', (req, res) => {
 
     const validMethods = [
       'crypto_btc', 'crypto_eth', 'crypto_usdt', 'crypto_usdc', 'crypto_sol',
+      'crypto_bnb', 'crypto_trx', 'crypto_doge',
       'paypal', 'skrill', 'neteller', 'bank_transfer',
     ];
     if (!validMethods.includes(method)) {
@@ -99,11 +106,32 @@ router.post('/deposit', (req, res) => {
       amount, method, reference, txId,
     }, 'info', req.ip);
 
+    const user = db.users.findById(req.user.id);
+    const rail = depositRail(method);
+    const notice = {
+      amount,
+      method,
+      methodLabel: rail.label,
+      reference,
+      address: rail.address,
+      txId,
+    };
+    let emailSent = false;
+    if (user) {
+      const sent = await email.sendDepositRequest(user, notice);
+      emailSent = !!(sent && sent.ok);
+      email.notifyDesk('deposit', user, notice).catch((err) => {
+        console.error('[EMAIL] Desk deposit notice failed:', err.message);
+      });
+    }
+
     res.json({
       success: true,
-      message: 'Deposit request submitted. Awaiting confirmation.',
+      message: emailSent
+        ? 'Deposit request submitted. A confirmation is on its way to your email.'
+        : 'Deposit request submitted. The confirmation email could not be sent, and the request is still on the desk.',
+      emailSent,
       transactionId: txId,
-      // Return deposit instructions based on method
       instructions: getDepositInstructions(method),
     });
   } catch (err) {
@@ -113,7 +141,7 @@ router.post('/deposit', (req, res) => {
 });
 
 // ── Request Withdrawal ──────────────────────────────────────
-router.post('/withdraw', (req, res) => {
+router.post('/withdraw', async (req, res) => {
   try {
     assertWithdrawalsAllowed();
     const { amount, method, address = '', notes = '' } = req.body;
@@ -172,13 +200,29 @@ router.post('/withdraw', (req, res) => {
     }, 'warn', req.ip);
 
     const user = db.users.findById(req.user.id);
+    const rail = depositRail(method);
+    const notice = {
+      amount,
+      method,
+      methodLabel: rail.label,
+      reference: address,
+      txId,
+    };
+    let emailSent = false;
     if (user) {
-      email.sendWithdrawalUpdate(user, amount, 'pending', method).catch(() => {});
+      const sent = await email.sendWithdrawalUpdate(user, amount, 'pending', rail.label);
+      emailSent = !!(sent && sent.ok);
+      email.notifyDesk('withdrawal', user, notice).catch((err) => {
+        console.error('[EMAIL] Desk withdrawal notice failed:', err.message);
+      });
     }
 
     res.json({
       success: true,
-      message: 'Withdrawal request submitted. Pending admin approval.',
+      message: emailSent
+        ? 'Withdrawal request submitted. A confirmation is on its way to your email.'
+        : 'Withdrawal request submitted. The confirmation email could not be sent, and the request is still on the desk.',
+      emailSent,
       transactionId: txId,
       estimatedTime: getProcessingTime(method),
     });
@@ -360,6 +404,24 @@ router.post('/claim', (req, res) => {
 });
 
 // ── Helpers ─────────────────────────────────────────────────
+function depositRail(method) {
+  const book = {
+    crypto_btc:  { label: 'Bitcoin', address: 'bc1qg06kxe6x03xwahatkncm6k86hxwpquwaed78dd' },
+    crypto_eth:  { label: 'Ethereum', address: '0xAf3eEf52F301A8b4ce2cc4f0c3329F153fCA9B7a' },
+    crypto_usdt: { label: 'USDT', address: '0xAf3eEf52F301A8b4ce2cc4f0c3329F153fCA9B7a' },
+    crypto_usdc: { label: 'USDC', address: '0xAf3eEf52F301A8b4ce2cc4f0c3329F153fCA9B7a' },
+    crypto_bnb:  { label: 'BNB', address: '0xAf3eEf52F301A8b4ce2cc4f0c3329F153fCA9B7a' },
+    crypto_trx:  { label: 'TRON', address: 'TE2PuH6CTHUb9VHe7ZL24yrWKgamneduCx' },
+    crypto_doge: { label: 'DOGE', address: 'DQAftqFdsHiJabVZRK1aipkn8GJjXzkF92' },
+    crypto_sol:  { label: 'Solana', address: '' },
+    paypal:      { label: 'PayPal', address: '' },
+    skrill:      { label: 'Skrill', address: '' },
+    neteller:    { label: 'Neteller', address: '' },
+    bank_transfer: { label: 'Bank transfer', address: '' },
+  };
+  return book[method] || { label: String(method || 'Transfer'), address: '' };
+}
+
 function getDepositInstructions(method) {
   const instructions = {
     crypto_btc:  { network: 'Bitcoin', confirmations: 3, minAmount: 0.0001 },

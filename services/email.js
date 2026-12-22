@@ -1,4 +1,4 @@
-﻿/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    services/email.js â€” Transactional Email
    ZEN ASSETS Backend
 
@@ -269,6 +269,75 @@ async function sendWelcome(user) {
   });
 }
 
+function money(amount) {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return '$0.00';
+  return num.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+}
+
+function deskAddress() {
+  return process.env.OPS_EMAIL || 'thezenassets@gmail.com';
+}
+
+// Deposit request received — sent when the client reports a transfer, before it is credited
+async function sendDepositRequest(user, details = {}) {
+  const amount = money(details.amount);
+  const method = escapeHtml(details.methodLabel || details.method || 'Crypto');
+  const reference = details.reference ? escapeHtml(details.reference) : '';
+  const address = details.address ? escapeHtml(details.address) : '';
+  const name = escapeHtml(user.full_name || user.email);
+  return send({
+    to: user.email,
+    subject: `Deposit request received — ${amount}`,
+    text: [
+      `Deposit request received for ${user.email}`,
+      `Amount: ${amount}`,
+      `Method: ${details.methodLabel || details.method || 'Crypto'}`,
+      reference ? `Reference: ${details.reference}` : '',
+      address ? `Address: ${details.address}` : '',
+      'This request is pending. The balance is credited only after the transfer is confirmed.',
+    ].filter(Boolean).join('\n'),
+    html: wrap('Deposit request received', `
+      <p>Hi <strong>${name}</strong>,</p>
+      <p>We have your deposit request. The amount stays pending until the transfer is confirmed on the desk. Nothing is credited before that.</p>
+      <div class="amount">${amount}</div>
+      <div class="alert">
+        <div class="stat"><span class="label">Status</span><span class="value status-pending">Pending confirmation</span></div>
+        <div class="stat"><span class="label">Method</span><span class="value">${method}</span></div>
+        ${address ? `<div class="stat"><span class="label">Address</span><span class="value">${address}</span></div>` : ''}
+        ${reference ? `<div class="stat"><span class="label">Reference</span><span class="value">${reference}</span></div>` : ''}
+        <div class="stat"><span class="label">Date</span><span class="value">${escapeHtml(new Date().toUTCString())}</span></div>
+      </div>
+      <p style="color:#8d867a;font-size:13px">You will get a second email when the deposit is credited.</p>
+    `),
+  });
+}
+
+async function notifyDesk(kind, user, details = {}) {
+  const amount = money(details.amount);
+  const who = escapeHtml(user.full_name || user.email);
+  const account = escapeHtml(user.email);
+  const method = escapeHtml(details.methodLabel || details.method || '');
+  const reference = details.reference ? escapeHtml(details.reference) : '';
+  const title = kind === 'withdrawal' ? 'Withdrawal request' : 'Deposit request';
+  return send({
+    to: deskAddress(),
+    subject: `${title} — ${amount} — ${user.email}`,
+    text: `${title}\nAccount: ${user.email}\nAmount: ${amount}\nMethod: ${details.methodLabel || details.method || ''}\nReference: ${details.reference || ''}`,
+    html: wrap(title, `
+      <p>A client just submitted a ${kind === 'withdrawal' ? 'withdrawal' : 'deposit'} request.</p>
+      <div class="amount">${amount}</div>
+      <div class="alert">
+        <div class="stat"><span class="label">Account</span><span class="value">${account}</span></div>
+        <div class="stat"><span class="label">Name</span><span class="value">${who}</span></div>
+        <div class="stat"><span class="label">Method</span><span class="value">${method}</span></div>
+        ${reference ? `<div class="stat"><span class="label">Reference</span><span class="value">${reference}</span></div>` : ''}
+        <div class="stat"><span class="label">Date</span><span class="value">${escapeHtml(new Date().toUTCString())}</span></div>
+      </div>
+    `),
+  });
+}
+
 // Deposit confirmed (after admin approval / credit)
 async function sendDepositConfirm(user, amount, method = 'Card') {
   return send({
@@ -293,16 +362,25 @@ async function sendDepositConfirm(user, amount, method = 'Card') {
 // Withdrawal status update
 async function sendWithdrawalUpdate(user, amount, status, notes = '') {
   const statusMap = {
+    pending:   { label: 'Request received', cls: 'status-pending', msg: 'Your withdrawal request is in. The amount stays reserved until the desk approves it or returns it. You will get another email when that decision is made.' },
     completed: { label: 'Approved', cls: 'status-approved', msg: 'Your withdrawal has been approved and will arrive within 1-3 business days.' },
     rejected:  { label: 'Rejected', cls: 'status-rejected', msg: 'Your withdrawal request has been declined. Please contact support if you have questions.' },
     processing:{ label: 'Processing', cls: 'status-pending', msg: 'Your withdrawal is currently being processed.' },
   };
   const info = statusMap[status] || statusMap.processing;
+  const safeName = escapeHtml(user.full_name || user.email);
+  const safeNotes = notes ? escapeHtml(notes) : '';
   return send({
     to: user.email,
-    subject: `Withdrawal ${info.label} â€” $${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+    subject: `Withdrawal ${info.label} — ${money(amount)}`,
+    text: [
+      `Withdrawal ${info.label} for ${user.email}`,
+      `Amount: ${money(amount)}`,
+      info.msg,
+      notes ? `Note: ${notes}` : '',
+    ].filter(Boolean).join('\n'),
     html: wrap(`Withdrawal ${info.label}`, `
-      <p>Hi <strong>${user.full_name || user.email}</strong>,</p>
+      <p>Hi <strong>${safeName}</strong>,</p>
       <p>${info.msg}</p>
       <div class="amount" style="color:${status === 'completed' ? '#10b981' : status === 'rejected' ? '#ef4444' : '#f59e0b'}">
         $${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -310,7 +388,7 @@ async function sendWithdrawalUpdate(user, amount, status, notes = '') {
       <div class="alert">
         <div class="stat"><span class="label">Status</span><span class="value ${info.cls}">${info.label}</span></div>
         <div class="stat"><span class="label">Date</span><span class="value">${new Date().toUTCString()}</span></div>
-        ${notes ? `<div class="stat"><span class="label">Note</span><span class="value">${notes}</span></div>` : ''}
+        ${safeNotes ? `<div class="stat"><span class="label">Note</span><span class="value">${safeNotes}</span></div>` : ''}
       </div>
       <div style="text-align:center">
         <a href="https://zenassets.tech" class="btn">View Account â†’</a>
@@ -534,6 +612,8 @@ module.exports = {
   hasRealEmailDriver,
   getResendDomainStatus,
   sendWelcome,
+  sendDepositRequest,
+  notifyDesk,
   sendDepositConfirm,
   sendWithdrawalUpdate,
   sendKYCUpdate,

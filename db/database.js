@@ -91,6 +91,19 @@ function migrateSchema() {
     db.exec(`ALTER TABLE users ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'`);
     console.log('[DB] Added users.settings_json column');
   }
+  if (!cols.some(c => c.name === 'pin_hash')) {
+    db.exec('ALTER TABLE users ADD COLUMN pin_hash TEXT');
+    console.log('[DB] Added users.pin_hash column');
+  }
+  const txCols = db.prepare('PRAGMA table_info(transactions)').all();
+  if (txCols.length && !txCols.some(c => c.name === 'reference_id')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN reference_id TEXT');
+    console.log('[DB] Added transactions.reference_id column');
+  }
+  if (txCols.length && !txCols.some(c => c.name === 'admin_id')) {
+    db.exec('ALTER TABLE transactions ADD COLUMN admin_id TEXT');
+    console.log('[DB] Added transactions.admin_id column');
+  }
 }
 
 function createTables() {
@@ -272,7 +285,7 @@ function createTables() {
 function prepareStatements() {
   _stmts.userInsert = db.prepare(`
     INSERT INTO users (id, email, password_hash, full_name, role, tier, status, email_verified)
-    VALUES (?, ?, ?, ?, 'user', ?, 'active', 1)
+    VALUES (?, ?, ?, ?, 'user', ?, 'active', ?)
   `);
   _stmts.userByEmail = db.prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
   _stmts.userById = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
@@ -282,14 +295,14 @@ function prepareStatements() {
   `);
   _stmts.sessionByJti = db.prepare(`
     SELECT * FROM sessions
-    WHERE token_jti = ? AND revoked = 0 AND expires_at > datetime('now')
+    WHERE token_jti = ? AND revoked = 0 AND datetime(expires_at) > datetime('now')
     LIMIT 1
   `);
   _stmts.sessionRevoke = db.prepare('UPDATE sessions SET revoked = 1 WHERE token_jti = ?');
   _stmts.sessionRevokeAll = db.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ?');
   _stmts.sessionsByUser = db.prepare(`
     SELECT id, token_jti, ip_address, user_agent, expires_at, revoked, created_at
-    FROM sessions WHERE user_id = ? AND revoked = 0 AND expires_at > datetime('now')
+    FROM sessions WHERE user_id = ? AND revoked = 0 AND datetime(expires_at) > datetime('now')
     ORDER BY created_at DESC
   `);
   _stmts.refreshInsert = db.prepare(`
@@ -298,7 +311,7 @@ function prepareStatements() {
   `);
   _stmts.refreshByHash = db.prepare(`
     SELECT * FROM refresh_tokens
-    WHERE token_hash = ? AND revoked = 0 AND expires_at > datetime('now')
+    WHERE token_hash = ? AND revoked = 0 AND datetime(expires_at) > datetime('now')
     LIMIT 1
   `);
   _stmts.refreshRevoke = db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?');
@@ -325,9 +338,9 @@ function _parseExpiresIn(str) {
 
 // ── Users ───────────────────────────────────────────────────
 const users = {
-  create({ email, passwordHash, fullName, tier = 'gold' }) {
+  create({ email, passwordHash, fullName, tier = 'gold', emailVerified = 1 }) {
     const id = crypto.randomUUID();
-    _stmts.userInsert.run(id, email.toLowerCase().trim(), passwordHash, fullName, tier);
+    _stmts.userInsert.run(id, email.toLowerCase().trim(), passwordHash, fullName, tier, emailVerified ? 1 : 0);
     return id;
   },
   findByEmail(email) {
@@ -426,9 +439,9 @@ const sessions = {
     return _stmts.sessionsByUser.all(userId);
   },
   cleanup() {
-    const r = db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now') OR revoked = 1").run();
+    const r = db.prepare("DELETE FROM sessions WHERE datetime(expires_at) <= datetime('now') OR revoked = 1").run();
     if (r.changes > 0) console.log(`[DB] Cleaned up ${r.changes} expired/revoked sessions`);
-    db.prepare("DELETE FROM refresh_tokens WHERE expires_at <= datetime('now') OR revoked = 1").run();
+    db.prepare("DELETE FROM refresh_tokens WHERE datetime(expires_at) <= datetime('now') OR revoked = 1").run();
   },
 };
 

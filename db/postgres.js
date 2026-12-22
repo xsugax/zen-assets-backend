@@ -287,12 +287,12 @@ async function init() {
 
 // ── Users ──────────────────────────────────────────────────
 const users = {
-  async create({ email, passwordHash, fullName, tier = 'gold' }) {
+  async create({ email, passwordHash, fullName, tier = 'gold', emailVerified = 1 }) {
     const id = _uuid();
     await query(`
       INSERT INTO users (id, email, password_hash, full_name, role, tier, status, email_verified)
-      VALUES ($1, $2, $3, $4, 'user', $5, 'active', 1)
-    `, [id, email.toLowerCase().trim(), passwordHash, fullName, tier]);
+      VALUES ($1, $2, $3, $4, 'user', $5, 'active', $6)
+    `, [id, email.toLowerCase().trim(), passwordHash, fullName, tier, emailVerified ? 1 : 0]);
     return id;
   },
 

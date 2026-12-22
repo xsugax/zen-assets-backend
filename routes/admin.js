@@ -24,6 +24,7 @@ const bcrypt  = require('bcryptjs');
 const db      = require('../db/database');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const email   = require('../services/email');
+const store   = require('../services/tenant-store');
 const {
   VALID_TIERS, VALID_STATUSES, VALID_KYC,
   isValidEmail, validatePassword,
@@ -372,14 +373,29 @@ router.post('/deposits/:id/approve', (req, res) => {
     db.raw().prepare('UPDATE transactions SET balance_before = ?, balance_after = ? WHERE id = ?')
       .run(before, after, req.params.id);
 
+    let activated = [];
+    try {
+      activated = store.activateFundedInvestments(tx.user_id) || [];
+    } catch (activateErr) {
+      console.error('[ADMIN] Investment activation after deposit failed:', activateErr.message);
+    }
+    const wallet = db.wallets.findByUser(tx.user_id);
+
     db.audit.log(req.user.id, 'admin.deposit_approved', {
-      txId: req.params.id, userId: tx.user_id, amount,
+      txId: req.params.id, userId: tx.user_id, amount, activated: activated.map((row) => row.id),
     }, 'info', req.ip);
 
     const user = db.users.findById(tx.user_id);
     if (user) email.sendDepositConfirm(user, amount, tx.method || 'manual').catch(() => {});
 
-    res.json({ success: true, message: 'Deposit approved and credited', balance: after });
+    res.json({
+      success: true,
+      message: activated.length
+        ? 'Deposit approved. The matching investment is active and earning has started.'
+        : 'Deposit approved and credited',
+      balance: wallet ? wallet.balance : after,
+      activated: activated.length,
+    });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

@@ -50,9 +50,16 @@ function securityMiddleware(req, res, next) {
     });
   }
 
-  // ── Check for SQL injection patterns
+  // ── Check for SQL injection patterns. Credentials are excluded so a normal password can sign in.
   const sqlPatterns = /(\b(DROP|DELETE|INSERT|UPDATE|SELECT|EXEC|EXECUTE)\b|--|;|\/\*|\*\/)/i;
-  const fullRequest = JSON.stringify({ ...req.query, ...req.body });
+  const scannedBody = {};
+  if (req.body && typeof req.body === 'object') {
+    Object.keys(req.body).forEach((key) => {
+      if (SKIP_SANITIZE_KEYS.has(key)) return;
+      scannedBody[key] = req.body[key];
+    });
+  }
+  const fullRequest = JSON.stringify({ ...req.query, ...scannedBody });
   if (sqlPatterns.test(fullRequest)) {
     return res.status(400).json({ error: 'Invalid input detected' });
   }
