@@ -15,7 +15,7 @@ const FROM_NAME  = process.env.EMAIL_FROM_NAME || 'ZEN ASSETS';
 const FROM_EMAIL = process.env.EMAIL_FROM_ADDR || process.env.SMTP_USER || 'noreply@zenassets.tech';
 const REPLY_TO   = process.env.EMAIL_REPLY_TO || 'support@zenassets.tech';
 const IS_PROD    = process.env.NODE_ENV === 'production';
-const BRAND      = '#d4a574';
+const BRAND      = '#0052FF';
 
 function formatFrom() {
   return `${FROM_NAME} <${FROM_EMAIL}>`;
@@ -72,9 +72,9 @@ function getTransport() {
 function codeBlock(label, code) {
   const spaced = escapeHtml(String(code)).split('').join('&nbsp;');
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:28px 0">
-    <tr><td align="center" style="background:#14120e;border:1px solid #9a7b4f;padding:28px 16px">
-      <div style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9a7b4f;margin-bottom:14px">${escapeHtml(label)}</div>
-      <div style="font-family:Consolas,Courier New,monospace;font-size:34px;font-weight:700;letter-spacing:0.28em;color:#f4efe4">${spaced}</div>
+    <tr><td align="center" style="background:#E7F0FF;border:1px solid #C5D7FF;border-radius:22px;padding:28px 16px">
+      <div style="font-family:Inter,Arial,Helvetica,sans-serif;font-size:12px;letter-spacing:0.04em;color:#0052FF;margin-bottom:14px;font-weight:600">${escapeHtml(label)}</div>
+      <div style="font-family:Consolas,Courier New,monospace;font-size:34px;font-weight:700;letter-spacing:0.22em;color:#0A0B0D">${spaced}</div>
     </td></tr>
   </table>`;
 }
@@ -86,29 +86,29 @@ function wrap(title, body) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  .alert{background:#14120e;border-left:3px solid #9a7b4f;padding:14px 18px;margin:20px 0}
-  .amount{font-size:32px;font-weight:600;color:#f4efe4;text-align:center;padding:18px 0;font-family:Georgia,serif}
-  .stat{padding:8px 0;border-bottom:1px solid rgba(154,123,79,0.35);font-size:14px}
-  .stat .label{color:#8d867a}
-  .stat .value{color:#f7f1e6;font-weight:600;float:right}
-  .btn{display:inline-block;background:#9a7b4f;color:#14120e;text-decoration:none;padding:12px 22px;font-weight:700;font-family:Arial,sans-serif;margin:18px 0}
-  .status-approved{color:#8fbfa8;font-weight:700}
-  .status-rejected{color:#d08080;font-weight:700}
-  .status-pending{color:#d4a574;font-weight:700}
+  .alert{background:#E7F0FF;border:1px solid #C5D7FF;border-radius:18px;padding:18px 20px;margin:20px 0}
+  .amount{font-size:32px;font-weight:600;color:#0A0B0D;text-align:center;padding:18px 0;font-family:Inter,Arial,Helvetica,sans-serif}
+  .stat{padding:10px 0;border-bottom:1px solid #C5D7FF;font-size:14px}
+  .stat .label{color:#5B616E}
+  .stat .value{color:#0A0B0D;font-weight:600;float:right}
+  .btn{display:inline-block;background:#0052FF;color:#FFFFFF;text-decoration:none;padding:12px 22px;font-weight:600;font-family:Inter,Arial,Helvetica,sans-serif;margin:18px 0;border-radius:100px}
+  .status-approved{color:#0A0B0D;font-weight:700}
+  .status-rejected{color:#0A0B0D;font-weight:700;text-decoration:underline;text-decoration-style:dashed}
+  .status-pending{color:#0052FF;font-weight:700}
 </style>
 </head>
-<body style="margin:0;padding:0;background:#07080c;font-family:Georgia,'Times New Roman',serif;color:#e7e1d6">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#07080c;padding:32px 12px">
+<body style="margin:0;padding:0;background:#F7F7F7;font-family:Inter,Arial,Helvetica,sans-serif;color:#0A0B0D">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F7F7F7;padding:32px 12px">
   <tr><td align="center">
-    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#10141c;border:1px solid #9a7b4f">
-      <tr><td style="padding:28px 32px 18px;border-bottom:1px solid #9a7b4f">
-        <div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.28em;text-transform:uppercase;color:#9a7b4f">ZEN ASSETS</div>
-        <h1 style="margin:10px 0 0;font-size:26px;font-weight:500;letter-spacing:-0.02em;color:#f7f1e6">${title}</h1>
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border:1px solid #C5D7FF;border-radius:22px;overflow:hidden">
+      <tr><td style="padding:28px 32px 22px;background:linear-gradient(165deg,#071433,#0052FF 46%,#02102C)">
+        <div style="font-family:Inter,Arial,Helvetica,sans-serif;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#D6E4FF;font-weight:600">ZEN ASSETS</div>
+        <h1 style="margin:10px 0 0;font-size:26px;font-weight:500;letter-spacing:-0.02em;color:#FFFFFF">${title}</h1>
       </td></tr>
-      <tr><td style="padding:28px 32px 8px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#d7d0c4">${body}</td></tr>
-      <tr><td style="padding:18px 32px 28px;border-top:1px solid rgba(154,123,79,0.45);font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#8d867a">
+      <tr><td style="padding:28px 32px 8px;font-family:Inter,Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#0A0B0D">${body}</td></tr>
+      <tr><td style="padding:18px 32px 28px;border-top:1px solid #C5D7FF;font-family:Inter,Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#5B616E">
         This notice was sent for one account only. ZEN ASSETS will never ask for your password by email.<br>
-        <a href="https://zenassets.tech" style="color:#c4a36a;text-decoration:none">zenassets.tech</a>
+        <a href="https://zenassets.tech" style="color:#0052FF;text-decoration:none">zenassets.tech</a>
       </td></tr>
     </table>
   </td></tr>
@@ -256,11 +256,11 @@ async function sendWelcome(user) {
         institutional-grade portfolio tools, live market data, and managed deployment corridors.
       </div>
       <p>Recommended next steps:</p>
-      <ul style="line-height:1.8;color:#9ca3af">
-        <li><strong style="color:#fff">Fund your wallet</strong> — Deposit capital to begin allocation</li>
-        <li><strong style="color:#fff">Activate copy engine</strong> — Enable managed trading when ready</li>
-        <li><strong style="color:#fff">Complete KYC</strong> — Unlock higher limits and full withdrawals</li>
-        <li><strong style="color:#fff">Review Fund Manager</strong> — Track balance, accruing yields, and claims</li>
+      <ul style="line-height:1.8;color:#3D4A63">
+        <li><strong style="color:#0A0B0D">Fund your wallet</strong> — Deposit capital to begin allocation</li>
+        <li><strong style="color:#0A0B0D">Activate copy engine</strong> — Enable managed trading when ready</li>
+        <li><strong style="color:#0A0B0D">Complete KYC</strong> — Unlock higher limits and full withdrawals</li>
+        <li><strong style="color:#0A0B0D">Review Fund Manager</strong> — Track balance, accruing yields, and claims</li>
       </ul>
       <div style="text-align:center">
         <a href="https://zenassets.tech" class="btn">Open Dashboard</a>
@@ -308,7 +308,7 @@ async function sendDepositRequest(user, details = {}) {
         ${reference ? `<div class="stat"><span class="label">Reference</span><span class="value">${reference}</span></div>` : ''}
         <div class="stat"><span class="label">Date</span><span class="value">${escapeHtml(new Date().toUTCString())}</span></div>
       </div>
-      <p style="color:#8d867a;font-size:13px">You will get a second email when the deposit is credited.</p>
+      <p style="color:#5B616E;font-size:13px">You will get a second email when the deposit is credited.</p>
     `),
   });
 }
@@ -382,8 +382,8 @@ async function sendWithdrawalUpdate(user, amount, status, notes = '') {
     html: wrap(`Withdrawal ${info.label}`, `
       <p>Hi <strong>${safeName}</strong>,</p>
       <p>${info.msg}</p>
-      <div class="amount" style="color:${status === 'completed' ? '#10b981' : status === 'rejected' ? '#ef4444' : '#f59e0b'}">
-        $${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+      <div class="amount" style="color:#0A0B0D">
+        ${info.label}: $${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}
       </div>
       <div class="alert">
         <div class="stat"><span class="label">Status</span><span class="value ${info.cls}">${info.label}</span></div>
@@ -400,9 +400,9 @@ async function sendWithdrawalUpdate(user, amount, status, notes = '') {
 // KYC status update
 async function sendKYCUpdate(user, status) {
   const statusMap = {
-    verified: { label: 'Verified âœ“', color: '#10b981', msg: 'Congratulations! Your identity has been verified. You now have full access to all platform features including higher withdrawal limits.' },
-    rejected: { label: 'Rejected', color: '#ef4444', msg: 'Unfortunately your KYC documents could not be verified. Please resubmit with clear, valid government-issued ID documents.' },
-    submitted:{ label: 'Under Review', color: '#f59e0b', msg: 'Your KYC documents have been received and are currently under review. This typically takes 1-2 business days.' },
+    verified: { label: 'Verified', color: '#0A0B0D', msg: 'Congratulations! Your identity has been verified. You now have full access to all platform features including higher withdrawal limits.' },
+    rejected: { label: 'Rejected', color: '#0A0B0D', msg: 'Unfortunately your KYC documents could not be verified. Please resubmit with clear, valid government-issued ID documents.' },
+    submitted:{ label: 'Under Review', color: '#0052FF', msg: 'Your KYC documents have been received and are currently under review. This typically takes 1-2 business days.' },
   };
   const info = statusMap[status] || statusMap.submitted;
   return send({
@@ -410,8 +410,8 @@ async function sendKYCUpdate(user, status) {
     subject: `KYC Status: ${info.label}`,
     html: wrap('Identity Verification Update', `
       <p>Hi <strong>${user.full_name || user.email}</strong>,</p>
-      <div class="alert" style="border-left-color:${info.color}">
-        <p style="margin:0;color:${info.color};font-weight:700;font-size:16px">${info.label}</p>
+      <div class="alert">
+        <p style="margin:0;color:${info.color};font-weight:700;font-size:16px">Status: ${info.label}</p>
         <p style="margin:8px 0 0">${info.msg}</p>
       </div>
       <div style="text-align:center">
@@ -437,7 +437,7 @@ async function sendEarningsCredit(user, amount, type = 'daily', newBalance = nul
         ${newBalance !== null ? `<div class="stat"><span class="label">New Balance</span><span class="value">$${Number(newBalance).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></div>` : ''}
         <div class="stat"><span class="label">Date</span><span class="value">${new Date().toUTCString()}</span></div>
       </div>
-      <p style="color:#9ca3af;font-size:13px">Earnings are calculated based on your account tier and current balance. Log in to view your full earnings history.</p>
+      <p style="color:#5B616E;font-size:13px">Earnings are calculated based on your account tier and current balance. Log in to view your full earnings history.</p>
       <div style="text-align:center">
         <a href="https://zenassets.tech" class="btn">View Wallet â†’</a>
       </div>
@@ -490,9 +490,9 @@ async function sendEmailVerification(user, code) {
       <p>Hi <strong>${user.full_name || user.email}</strong>,</p>
       <p>Thanks for joining ZEN ASSETS. Enter the code below to verify your email address and activate your account.</p>
       <div style="text-align:center;margin:32px 0">
-        <div style="display:inline-block;background:#0f1729;border:2px solid ${BRAND};border-radius:16px;padding:28px 56px">
-          <div style="font-size:11px;color:#9ca3af;letter-spacing:3px;text-transform:uppercase;margin-bottom:12px">Email Verification Code</div>
-          <div style="font-size:48px;font-weight:800;letter-spacing:16px;color:${BRAND};font-family:'Courier New',monospace">${code}</div>
+        <div style="display:inline-block;background:#E7F0FF;border:1px solid #C5D7FF;border-radius:22px;padding:28px 56px">
+          <div style="font-size:12px;color:#0052FF;letter-spacing:0.04em;margin-bottom:12px;font-weight:600">Email Verification Code</div>
+          <div style="font-size:48px;font-weight:700;letter-spacing:12px;color:#0A0B0D;font-family:'Courier New',monospace">${code}</div>
         </div>
       </div>
       <div class="alert">
@@ -500,7 +500,7 @@ async function sendEmailVerification(user, code) {
         <div class="stat"><span class="label">One-time use</span><span class="value">Yes \u2014 do not share</span></div>
         <div class="stat"><span class="label">Requested</span><span class="value">${new Date().toUTCString()}</span></div>
       </div>
-      <p style="color:#9ca3af;font-size:13px;margin-top:20px">If you did not create a ZEN ASSETS account, you can safely ignore this email.</p>
+      <p style="color:#5B616E;font-size:13px;margin-top:20px">If you did not create a ZEN ASSETS account, you can safely ignore this email.</p>
     `),
   });
 }
@@ -533,7 +533,7 @@ async function sendLoginOTP(user, code, ip = 'Unknown', device = 'This browser')
         <div class="stat"><span class="label">Network</span><span class="value">${escapeHtml(ip)}</span></div>
         <div class="stat"><span class="label">Time</span><span class="value">${escapeHtml(when)}</span></div>
       </div>
-      <p style="color:#8d867a;font-size:13px">If you did not try to sign in, do not enter this code. The session will not open.</p>
+      <p style="color:#5B616E;font-size:13px">If you did not try to sign in, do not enter this code. The session will not open.</p>
     `),
   });
 }
@@ -548,16 +548,16 @@ async function sendPasswordReset(user, code, ip = 'Unknown') {
       <p>Hi <strong>${user.full_name || user.email}</strong>,</p>
       <p>We received a request to reset your password. Enter this code on the reset screen:</p>
       <div style="text-align:center;margin:32px 0">
-        <div style="display:inline-block;background:#0f1729;border:2px solid ${BRAND};border-radius:16px;padding:28px 56px">
-          <div style="font-size:11px;color:#9ca3af;letter-spacing:3px;text-transform:uppercase;margin-bottom:12px">Reset Code</div>
-          <div style="font-size:48px;font-weight:800;letter-spacing:16px;color:${BRAND};font-family:'Courier New',monospace">${code}</div>
+        <div style="display:inline-block;background:#E7F0FF;border:1px solid #C5D7FF;border-radius:22px;padding:28px 56px">
+          <div style="font-size:12px;color:#0052FF;letter-spacing:0.04em;margin-bottom:12px;font-weight:600">Reset Code</div>
+          <div style="font-size:48px;font-weight:700;letter-spacing:12px;color:#0A0B0D;font-family:'Courier New',monospace">${code}</div>
         </div>
       </div>
       <div class="alert">
         <div class="stat"><span class="label">Expires in</span><span class="value">30 minutes</span></div>
         <div class="stat"><span class="label">IP Address</span><span class="value">${ip}</span></div>
       </div>
-      <p style="color:#9ca3af;font-size:13px">If you did not request this, ignore this email. Your password will not change.</p>
+      <p style="color:#5B616E;font-size:13px">If you did not request this, ignore this email. Your password will not change.</p>
       <div style="text-align:center">
         <a href="${frontend}" class="btn">Open ZEN ASSETS</a>
       </div>
@@ -601,7 +601,7 @@ async function sendSessionSignIn(user, details = {}) {
       <p>${details.remembered
         ? 'This device was kept signed in. The session stays on this device until you sign out.'
         : 'This session ends when the browser closes. It is not saved on the device.'}</p>
-      <p style="color:#9ca3af;font-size:13px">If you did not sign in to this account, change the password before the next visit.</p>
+      <p style="color:#5B616E;font-size:13px">If you did not sign in to this account, change the password before the next visit.</p>
     `),
   });
 }
