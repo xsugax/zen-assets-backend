@@ -16,7 +16,7 @@ if (!JWT_SECRET) {
 }
 
 // ── Verify JWT Token ────────────────────────────────────────
-function authenticate(req, res, next) {
+async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required', code: 'NO_TOKEN' });
@@ -28,13 +28,13 @@ function authenticate(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
 
     // Check session is still valid (not revoked)
-    const session = db.sessions.findByJti(decoded.jti);
+    const session = await Promise.resolve(db.sessions.findByJti(decoded.jti));
     if (!session) {
       return res.status(401).json({ error: 'Session expired or revoked', code: 'SESSION_INVALID' });
     }
 
     // Check user still exists and is active
-    const user = db.users.findById(decoded.sub);
+    const user = await Promise.resolve(db.users.findById(decoded.sub));
     if (!user) {
       return res.status(401).json({ error: 'User not found', code: 'USER_NOT_FOUND' });
     }
@@ -82,22 +82,22 @@ function generateToken(userId, role) {
 }
 
 /** Create access JWT + DB session + refresh token for a login event */
-function issueAuthCredentials(userId, role, req) {
+async function issueAuthCredentials(userId, role, req) {
   const { token, jti, expiresAt } = generateToken(userId, role);
   const refreshWindow = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  db.sessions.create({
+  await Promise.resolve(db.sessions.create({
     userId,
     tokenJti: jti,
     ipAddress: req.ip || '',
     userAgent: req.headers['user-agent'] || '',
     expiresAt: refreshWindow,
-  });
-  const { refreshToken, expiresAt: refreshExpiresAt } = db.refreshTokens.create({
+  }));
+  const { refreshToken, expiresAt: refreshExpiresAt } = await Promise.resolve(db.refreshTokens.create({
     userId,
     sessionJti: jti,
     ipAddress: req.ip || '',
     userAgent: req.headers['user-agent'] || '',
-  });
+  }));
   const decoded = require('jsonwebtoken').decode(token);
   return {
     token,

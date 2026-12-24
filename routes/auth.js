@@ -26,7 +26,7 @@ function wantsRemember(value) {
 
 async function sendLoginChallenge(user, req) {
   const code = otpService.generate();
-  db.otpCodes.create(user.id, code, 'login_otp', 10);
+  await Promise.resolve(db.otpCodes.create(user.id, code, 'login_otp', 10));
   const device = String((req.body && req.body.deviceName) || req.get('user-agent') || 'This browser').slice(0, 180);
   const sent = await emailService.sendLoginOTP(user, code, req.ip || 'Unavailable', device);
   return sent;
@@ -48,6 +48,15 @@ async function notifyKeptSession(user, req) {
   } catch (err) {
     console.warn(`[AUTH/LOGIN] Sign-in notice failed for ${user.email}: ${err.message}`);
   }
+}
+
+function isUniqueConflict(err) {
+  const msg = String((err && err.message) || '');
+  return !!(err && (err.code === '23505' || err.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE/i.test(msg)));
+}
+
+async function findUserByEmail(email) {
+  return Promise.resolve(db.users.findByEmail(email));
 }
 
 function clientUser(row) {
@@ -138,15 +147,6 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid, real email address (e.g. name@gmail.com)' });
     }
 
-    // Check duplicate
-    const existing = db.users.findByEmail(email);
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
-    }
-
-    // Hash password with bcrypt (cost factor 12)
-    const passwordHash = await bcrypt.hash(password, 12);
-
     const { VALID_TIERS } = require('../utils/validators');
     const chosen = resolvePlan(req.body.planId);
     const tierNorm = chosen ? chosen.tier : String(tier).toLowerCase();
@@ -154,26 +154,60 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: `Invalid tier. Choose: ${VALID_TIERS.join(', ')}` });
     }
 
-    const userId = db.users.create({ email, passwordHash, fullName, tier: tierNorm, emailVerified: 0 });
-    const tenant = require('../services/tenant-store');
-    const broker = tenant.findBrokerBySlug((req.body && req.body.broker) || 'zen-assets') || tenant.findBrokerById(tenant.ZEN_ID);
-    db.raw().prepare('UPDATE users SET broker_id = ? WHERE id = ?').run(broker.id, userId);
-    if (chosen) {
-      const settings = db.users.getSettings(userId);
-      settings.planId = chosen.id;
-      db.users.updateSettings(userId, settings);
+    const existing = await findUserByEmail(email);
+    if (existing && existing.email_verified) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
     }
 
-    // Set PIN (hashed)
+    const passwordHash = await bcrypt.hash(password, 12);
     const pinHash = await bcrypt.hash(pin, 10);
-    db.users.setPin(userId, pinHash);
+    let userId;
+    let createdNow = false;
 
-    // Create wallet
-    db.wallets.create(userId, depositAmount);
+    if (existing && !existing.email_verified) {
+      userId = existing.id;
+      await Promise.resolve(db.users.updateCredentials(userId, {
+        passwordHash,
+        fullName,
+        tier: tierNorm,
+      }));
+      await Promise.resolve(db.users.setPin(userId, pinHash));
+      const tenant = require('../services/tenant-store');
+      const broker = tenant.findBrokerBySlug((req.body && req.body.broker) || 'zen-assets') || tenant.findBrokerById(tenant.ZEN_ID);
+      if (broker) await Promise.resolve(db.users.setBroker(userId, broker.id));
+      if (chosen) {
+        const settings = await Promise.resolve(db.users.getSettings(userId));
+        settings.planId = chosen.id;
+        await Promise.resolve(db.users.updateSettings(userId, settings));
+      }
+      if (!(await Promise.resolve(db.wallets.findByUser(userId)))) {
+        await Promise.resolve(db.wallets.create(userId, 0));
+      }
+    } else {
+      try {
+        userId = await Promise.resolve(db.users.create({ email, passwordHash, fullName, tier: tierNorm, emailVerified: 0 }));
+        createdNow = true;
+      } catch (createErr) {
+        if (isUniqueConflict(createErr)) {
+          return res.status(409).json({ error: 'An account with this email already exists' });
+        }
+        throw createErr;
+      }
+      const tenant = require('../services/tenant-store');
+      const broker = tenant.findBrokerBySlug((req.body && req.body.broker) || 'zen-assets') || tenant.findBrokerById(tenant.ZEN_ID);
+      if (broker) await Promise.resolve(db.users.setBroker(userId, broker.id));
+      if (chosen) {
+        const settings = await Promise.resolve(db.users.getSettings(userId));
+        settings.planId = chosen.id;
+        await Promise.resolve(db.users.updateSettings(userId, settings));
+      }
+      await Promise.resolve(db.users.setPin(userId, pinHash));
+      await Promise.resolve(db.wallets.create(userId, depositAmount));
+    }
 
     // If there's an initial deposit, log the transaction
     if (depositAmount > 0) {
-      db.transactions.create({
+      await Promise.resolve(db.transactions.create({
         userId,
         type: 'deposit',
         amount: depositAmount,
@@ -182,20 +216,22 @@ router.post('/register', async (req, res) => {
         balanceBefore: 0,
         balanceAfter: depositAmount,
         notes: 'Initial registration deposit',
-      });
+      }));
     }
 
-    db.audit.log(userId, 'user.registered', { email, tier: tierNorm, planId: chosen ? chosen.id : null, depositAmount }, 'info', req.ip);
+    await Promise.resolve(db.audit.log(userId, 'user.registered', { email, tier: tierNorm, planId: chosen ? chosen.id : null, depositAmount }, 'info', req.ip));
 
     const code = otpService.generate();
-    db.otpCodes.create(userId, code, 'email_verify', 15);
-    const user = db.users.findById(userId);
+    await Promise.resolve(db.otpCodes.create(userId, code, 'email_verify', 15));
+    const user = await Promise.resolve(db.users.findById(userId));
     const sent = await emailService.sendEmailVerification(user, code);
     if (!sent.ok) {
-      db.raw().prepare('DELETE FROM wallets WHERE user_id = ?').run(userId);
-      db.raw().prepare('DELETE FROM otp_codes WHERE user_id = ?').run(userId);
-      db.users.delete(userId);
-      console.error('[AUTH] Verification email failed:', email, sent.error || 'unknown');
+      if (createdNow) {
+        await Promise.resolve(db.wallets.deleteForUser(userId));
+        await Promise.resolve(db.otpCodes.deleteForUser(userId));
+        await Promise.resolve(db.users.delete(userId));
+      }
+      console.error('[AUTH] Verification email failed:', sent.error || 'unknown');
       return res.status(503).json({ error: 'Could not send the verification code. Please try again shortly.' });
     }
 
@@ -210,6 +246,9 @@ router.post('/register', async (req, res) => {
     res.status(201).json(payload);
   } catch (err) {
     if (err.status === 503) return res.status(503).json({ error: err.message, code: err.code });
+    if (isUniqueConflict(err)) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
     console.error('Register error:', err);
     res.status(500).json({ error: 'Registration failed. Please try again.' });
   }
@@ -234,9 +273,9 @@ router.post('/login', async (req, res) => {
     }
 
     // Find user
-    const user = db.users.findByEmail(email);
+    const user = await findUserByEmail(email);
     if (!user) {
-      console.warn(`[AUTH/LOGIN] User not found: ${email} from IP: ${req.ip}`);
+      console.warn(`[AUTH/LOGIN] User not found from IP: ${req.ip}`);
       // Don't reveal if email exists - return same message
       return res.status(401).json({ error: 'Invalid email or password' });
     }
@@ -287,12 +326,11 @@ router.post('/login', async (req, res) => {
       return res.json({ success: true, needsLoginCode: true, userId: user.id, email: user.email });
     }
 
-    const creds = issueAuthCredentials(user.id, user.role, req);
-    db.users.updateLogin(user.id);
+    const creds = await issueAuthCredentials(user.id, user.role, req);
+    await Promise.resolve(db.users.updateLogin(user.id));
 
-    const wallet = db.wallets.findByUser(user.id);
-    db.audit.log(user.id, 'auth.login', { ip: req.ip }, 'info', req.ip);
-    
+    const wallet = await Promise.resolve(db.wallets.findByUser(user.id));
+    await Promise.resolve(db.audit.log(user.id, 'auth.login', { ip: req.ip }, 'info', req.ip));
 
     console.log(`[AUTH/LOGIN] ✓ Success: ${email} from IP: ${req.ip}`);
     await notifyKeptSession(user, req);
@@ -312,26 +350,26 @@ router.post('/login', async (req, res) => {
 });
 
 // ── Refresh access token ────────────────────────────────────
-router.post('/refresh', (req, res) => {
+router.post('/refresh', async (req, res) => {
   try {
     const { refreshToken } = req.body;
     if (!refreshToken) {
       return res.status(400).json({ error: 'refreshToken is required', code: 'NO_REFRESH_TOKEN' });
     }
 
-    const row = db.refreshTokens.findByRawToken(refreshToken);
+    const row = await Promise.resolve(db.refreshTokens.findByRawToken(refreshToken));
     if (!row) {
       return res.status(401).json({ error: 'Invalid or expired refresh token', code: 'REFRESH_INVALID' });
     }
 
-    const user = db.users.findById(row.user_id);
+    const user = await Promise.resolve(db.users.findById(row.user_id));
     if (!user || user.status !== 'active') {
-      db.refreshTokens.revoke(refreshToken);
+      await Promise.resolve(db.refreshTokens.revoke(refreshToken));
       return res.status(403).json({ error: 'Account not active', code: 'ACCOUNT_DISABLED' });
     }
 
-    db.refreshTokens.revoke(refreshToken);
-    const creds = issueAuthCredentials(user.id, user.role, req);
+    await Promise.resolve(db.refreshTokens.revoke(refreshToken));
+    const creds = await issueAuthCredentials(user.id, user.role, req);
 
     res.json({
       success: true,
@@ -346,8 +384,9 @@ router.post('/refresh', (req, res) => {
 });
 
 // ── List active sessions ──────────────────────────────────────
-router.get('/sessions', authenticate, (req, res) => {
-  const list = db.sessions.listByUser(req.user.id).map(s => ({
+router.get('/sessions', authenticate, async (req, res) => {
+  const rows = await Promise.resolve(db.sessions.listByUser(req.user.id));
+  const list = (rows || []).map(s => ({
     id: s.id,
     jti: s.token_jti,
     ipAddress: s.ip_address,
@@ -360,11 +399,11 @@ router.get('/sessions', authenticate, (req, res) => {
 });
 
 // ── Get Current User ────────────────────────────────────────
-router.get('/me', authenticate, (req, res) => {
-  const wallet = db.wallets.findByUser(req.user.id);
+router.get('/me', authenticate, async (req, res) => {
+  const wallet = await Promise.resolve(db.wallets.findByUser(req.user.id));
   let tradeStats = {};
   try {
-    tradeStats = db.trades.stats(req.user.id) || {};
+    tradeStats = await Promise.resolve(db.trades.stats(req.user.id)) || {};
   } catch (_) { /* trades optional */ }
 
   const userWithSettings = attachSettingsToUser(req.user);
@@ -400,20 +439,20 @@ router.get('/me', authenticate, (req, res) => {
 });
 
 // ── Logout ──────────────────────────────────────────────────
-router.post('/logout', authenticate, (req, res) => {
-  db.sessions.revoke(req.tokenJti);
+router.post('/logout', authenticate, async (req, res) => {
+  await Promise.resolve(db.sessions.revoke(req.tokenJti));
   const { refreshToken } = req.body;
-  if (refreshToken) db.refreshTokens.revoke(refreshToken);
-  db.audit.log(req.user.id, 'auth.logout', null, 'info', req.ip);
+  if (refreshToken) await Promise.resolve(db.refreshTokens.revoke(refreshToken));
+  await Promise.resolve(db.audit.log(req.user.id, 'auth.logout', null, 'info', req.ip));
   res.json({ success: true, message: 'Logged out successfully' });
 });
 
 // ── Logout all other devices (re-issues token for this device) ─
-router.post('/logout-all', authenticate, (req, res) => {
-  db.sessions.revokeAllForUser(req.user.id);
-  db.refreshTokens.revokeAllForUser(req.user.id);
-  const creds = issueAuthCredentials(req.user.id, req.user.role, req);
-  db.audit.log(req.user.id, 'auth.logout_all', { keptCurrent: true }, 'info', req.ip);
+router.post('/logout-all', authenticate, async (req, res) => {
+  await Promise.resolve(db.sessions.revokeAllForUser(req.user.id));
+  await Promise.resolve(db.refreshTokens.revokeAllForUser(req.user.id));
+  const creds = await issueAuthCredentials(req.user.id, req.user.role, req);
+  await Promise.resolve(db.audit.log(req.user.id, 'auth.logout_all', { keptCurrent: true }, 'info', req.ip));
   res.json({
     success: true,
     message: 'All other sessions revoked',
@@ -436,7 +475,7 @@ router.post('/change-password', authenticate, async (req, res) => {
     }
 
     // Get full user (with hash)
-    const user = db.users.findByEmail(req.user.email);
+    const user = await findUserByEmail(req.user.email);
     const valid = await bcrypt.compare(currentPassword, user.password_hash);
     if (!valid) {
       return res.status(401).json({ error: 'Current password is incorrect' });
@@ -444,10 +483,10 @@ router.post('/change-password', authenticate, async (req, res) => {
 
     // Hash new password
     const newHash = await bcrypt.hash(newPassword, 12);
-    db.raw().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, req.user.id);
+    await Promise.resolve(db.users.setPasswordHash(req.user.id, newHash));
 
-    db.sessions.revokeAllForUser(req.user.id);
-    db.refreshTokens.revokeAllForUser(req.user.id);
+    await Promise.resolve(db.sessions.revokeAllForUser(req.user.id));
+    await Promise.resolve(db.refreshTokens.revokeAllForUser(req.user.id));
 
     const creds = issueAuthCredentials(req.user.id, req.user.role, req);
 
@@ -472,19 +511,19 @@ router.post('/verify-email', async (req, res) => {
     const { userId, code } = req.body;
     if (!userId || !code) return res.status(400).json({ error: 'userId and code are required' });
 
-    const check = db.otpCodes.verify(userId, String(code).trim(), 'email_verify');
+    const check = await Promise.resolve(db.otpCodes.verify(userId, String(code).trim(), 'email_verify'));
     if (!check.ok) return res.status(400).json({ error: check.error });
 
-    db.raw().prepare("UPDATE users SET email_verified = 1, status = 'active' WHERE id = ?").run(userId);
+    await Promise.resolve(db.users.markVerified(userId));
 
-    const user = db.raw().prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    const user = await Promise.resolve(db.users.findById(userId));
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const creds = issueAuthCredentials(user.id, user.role, req);
-    db.users.updateLogin(user.id);
+    const creds = await issueAuthCredentials(user.id, user.role, req);
+    await Promise.resolve(db.users.updateLogin(user.id));
 
-    const wallet = db.wallets.findByUser(user.id);
-    db.audit.log(user.id, 'auth.email_verified', null, 'info', req.ip);
+    const wallet = await Promise.resolve(db.wallets.findByUser(user.id));
+    await Promise.resolve(db.audit.log(user.id, 'auth.email_verified', null, 'info', req.ip));
 
     const welcomeResult = await emailService.sendWelcome(user);
     if (!welcomeResult.ok) {
@@ -511,18 +550,18 @@ router.post('/verify-login-otp', async (req, res) => {
     const { userId, code } = req.body;
     if (!userId || !code) return res.status(400).json({ error: 'userId and code are required' });
 
-    const check = db.otpCodes.verify(userId, String(code).trim(), 'login_otp');
+    const check = await Promise.resolve(db.otpCodes.verify(userId, String(code).trim(), 'login_otp'));
     if (!check.ok) return res.status(400).json({ error: check.error });
 
-    const user = db.raw().prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    const user = await Promise.resolve(db.users.findById(userId));
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (user.status === 'suspended') return res.status(403).json({ error: 'Account suspended. Contact support.' });
 
-    const creds = issueAuthCredentials(user.id, user.role, req);
-    db.users.updateLogin(user.id);
+    const creds = await issueAuthCredentials(user.id, user.role, req);
+    await Promise.resolve(db.users.updateLogin(user.id));
 
-    const wallet = db.wallets.findByUser(user.id);
-    db.audit.log(user.id, 'auth.login', { ip: req.ip }, 'info', req.ip);
+    const wallet = await Promise.resolve(db.wallets.findByUser(user.id));
+    await Promise.resolve(db.audit.log(user.id, 'auth.login', { ip: req.ip }, 'info', req.ip));
 
     res.json({
       success: true,
@@ -548,16 +587,16 @@ router.post('/resend-otp', async (req, res) => {
     }
 
     // Rate limit: one resend per 60 seconds
-    if (db.otpCodes.recentlySent(userId, type)) {
+    if (await Promise.resolve(db.otpCodes.recentlySent(userId, type))) {
       return res.status(429).json({ error: 'Please wait 60 seconds before requesting a new code.' });
     }
 
-    const user = db.raw().prepare('SELECT * FROM users WHERE id = ?').get(userId);
+    const user = await Promise.resolve(db.users.findById(userId));
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const newCode = otpService.generate();
     const ttl = type === 'email_verify' ? 15 : type === 'password_reset' ? 30 : 10;
-    db.otpCodes.create(userId, newCode, type, ttl);
+    await Promise.resolve(db.otpCodes.create(userId, newCode, type, ttl));
 
     let emailResult = { ok: true };
     if (type === 'email_verify') {
@@ -593,13 +632,13 @@ router.post('/forgot-password', async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid email address' });
     }
 
-    const user = db.users.findByEmail(email);
+    const user = await findUserByEmail(email);
     if (user && user.status !== 'banned') {
-      if (db.otpCodes.recentlySent(user.id, 'password_reset')) {
+      if (await Promise.resolve(db.otpCodes.recentlySent(user.id, 'password_reset'))) {
         return res.status(429).json({ error: 'Please wait 60 seconds before requesting another code.' });
       }
       const code = otpService.generate();
-      db.otpCodes.create(user.id, code, 'password_reset', 30);
+      await Promise.resolve(db.otpCodes.create(user.id, code, 'password_reset', 30));
       const resetResult = await emailService.sendPasswordReset(user, code, req.ip);
       if (!resetResult.ok) {
         console.error('[AUTH] Password reset email failed:', user.email, resetResult.error || 'unknown');
@@ -631,20 +670,20 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: pwdCheck.error });
     }
 
-    const user = db.users.findByEmail(email);
+    const user = await findUserByEmail(email);
     if (!user) {
       return res.status(400).json({ error: 'Invalid or expired reset code' });
     }
 
-    const check = db.otpCodes.verify(user.id, String(code).trim(), 'password_reset');
+    const check = await Promise.resolve(db.otpCodes.verify(user.id, String(code).trim(), 'password_reset'));
     if (!check.ok) {
       return res.status(400).json({ error: check.error || 'Invalid or expired reset code' });
     }
 
     const newHash = await bcrypt.hash(newPassword, 12);
-    db.raw().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, user.id);
-    db.sessions.revokeAllForUser(user.id);
-    db.refreshTokens.revokeAllForUser(user.id);
+    await Promise.resolve(db.users.setPasswordHash(user.id, newHash));
+    await Promise.resolve(db.sessions.revokeAllForUser(user.id));
+    await Promise.resolve(db.refreshTokens.revokeAllForUser(user.id));
     db.audit.log(user.id, 'auth.password_reset_completed', { ip: req.ip }, 'info', req.ip);
 
     res.json({ success: true, message: 'Password updated. You can sign in with your new password.' });
@@ -662,7 +701,7 @@ router.post('/pin-login', async (req, res) => {
     if (!email || !pin) return res.status(400).json({ error: 'Email and PIN are required' });
     if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'PIN must be exactly 4 digits' });
 
-    const user = db.users.findByEmail(email);
+    const user = await findUserByEmail(email);
     if (!user) return res.status(401).json({ error: 'Invalid email or PIN' });
     if (user.status === 'suspended') return res.status(403).json({ error: 'Account suspended. Contact support.' });
     if (user.status === 'banned') return res.status(403).json({ error: 'Account banned.' });
@@ -691,11 +730,11 @@ router.post('/pin-login', async (req, res) => {
       return res.json({ success: true, needsLoginCode: true, userId: user.id, email: user.email });
     }
 
-    const creds = issueAuthCredentials(user.id, user.role, req);
-    db.users.updateLogin(user.id);
+    const creds = await issueAuthCredentials(user.id, user.role, req);
+    await Promise.resolve(db.users.updateLogin(user.id));
 
-    const wallet = db.wallets.findByUser(user.id);
-    db.audit.log(user.id, 'auth.pin_login', { ip: req.ip }, 'info', req.ip);
+    const wallet = await Promise.resolve(db.wallets.findByUser(user.id));
+    await Promise.resolve(db.audit.log(user.id, 'auth.pin_login', { ip: req.ip }, 'info', req.ip));
     await notifyKeptSession(user, req);
 
     res.json({
@@ -719,7 +758,7 @@ router.post('/set-pin', authenticate, async (req, res) => {
     if (!pin || !/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'PIN must be exactly 4 digits' });
 
     const pinHash = await bcrypt.hash(pin, 10);
-    db.users.setPin(req.user.id, pinHash);
+    await Promise.resolve(db.users.setPin(req.user.id, pinHash));
     db.audit.log(req.user.id, 'auth.pin_set', null, 'info', req.ip);
 
     res.json({ success: true, message: 'PIN updated successfully' });

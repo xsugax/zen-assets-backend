@@ -112,34 +112,43 @@ router.post('/users', async (req, res) => {
       return res.status(400).json({ error: `Invalid KYC status. Use: ${VALID_KYC.join(', ')}` });
     }
 
-    const existing = db.users.findByEmail(userEmail);
+    const existing = await Promise.resolve(db.users.findByEmail(userEmail));
     if (existing) {
       return res.status(409).json({ error: 'An account with this email already exists' });
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const userId = db.users.create({
-      email: userEmail,
-      passwordHash,
-      fullName: String(fullName).trim(),
-      tier: tierNorm,
-    });
+    let userId;
+    try {
+      userId = await Promise.resolve(db.users.create({
+        email: userEmail,
+        passwordHash,
+        fullName: String(fullName).trim(),
+        tier: tierNorm,
+      }));
+    } catch (createErr) {
+      const msg = String((createErr && createErr.message) || '');
+      if (createErr && (createErr.code === '23505' || createErr.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE/i.test(msg))) {
+        return res.status(409).json({ error: 'An account with this email already exists' });
+      }
+      throw createErr;
+    }
 
     const pinHash = await bcrypt.hash(String(pin), 10);
-    db.users.setPin(userId, pinHash);
+    await Promise.resolve(db.users.setPin(userId, pinHash));
 
-    db.users.updateStatus(userId, statusNorm);
+    await Promise.resolve(db.users.updateStatus(userId, statusNorm));
     if (kycNorm !== 'none') {
-      db.users.updateKYC(userId, kycNorm);
+      await Promise.resolve(db.users.updateKYC(userId, kycNorm));
     }
-    db.raw().prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(userId);
+    await Promise.resolve(db.users.markVerified(userId));
 
     const initialSettings = mergeSettings('{}', { copyTrade });
-    db.users.updateSettings(userId, initialSettings);
+    await Promise.resolve(db.users.updateSettings(userId, initialSettings));
 
     // Create wallet with initial deposit
     const dep = parseFloat(depositAmount) || 0;
-    db.wallets.create(userId, dep);
+    await Promise.resolve(db.wallets.create(userId, dep));
 
     if (dep > 0) {
       db.transactions.create({
@@ -154,8 +163,8 @@ router.post('/users', async (req, res) => {
       kycStatus: kycNorm, depositAmount: dep,
     }, 'info', req.ip);
 
-    const created = db.users.findById(userId);
-    const wallet = db.wallets.findByUser(userId);
+    const created = await Promise.resolve(db.users.findById(userId));
+    const wallet = await Promise.resolve(db.wallets.findByUser(userId));
 
     if (created) {
       email.sendWelcome(created).catch(err => console.error('[ADMIN] Welcome email failed:', err.message));
@@ -178,6 +187,10 @@ router.post('/users', async (req, res) => {
       wallet,
     });
   } catch (err) {
+    const msg = String((err && err.message) || '');
+    if (err && (err.code === '23505' || err.code === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE/i.test(msg))) {
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
     console.error('Admin create user error:', err);
     res.status(500).json({ error: 'Failed to create user' });
   }
@@ -592,12 +605,12 @@ router.post('/users/:id/resend-verification', async (req, res) => {
 });
 
 // ── Admin manually verify email ─────────────────────────────
-router.post('/users/:id/verify-email', (req, res) => {
+router.post('/users/:id/verify-email', async (req, res) => {
   try {
-    const user = db.users.findById(req.params.id);
+    const user = await Promise.resolve(db.users.findById(req.params.id));
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    db.raw().prepare("UPDATE users SET email_verified = 1, status = 'active' WHERE id = ?").run(user.id);
+    await Promise.resolve(db.users.markVerified(user.id));
     db.audit.log(req.user.id, 'admin.email_verified', { targetUser: user.id, email: user.email }, 'info', req.ip);
     res.json({ success: true, message: `Email marked verified for ${user.email}` });
   } catch (err) {
@@ -638,11 +651,11 @@ router.post('/users/:id/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
 
-    const user = db.users.findById(req.params.id);
+    const user = await Promise.resolve(db.users.findById(req.params.id));
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const passwordHash = await bcrypt.hash(password, 12);
-    db.raw().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, req.params.id);
+    await Promise.resolve(db.users.setPasswordHash(req.params.id, passwordHash));
 
     db.audit.log(req.user.id, 'admin.user_password_reset', {
       targetUser: req.params.id,
@@ -661,7 +674,7 @@ router.post('/notify-email', async (req, res) => {
   try {
     const { type, email: rawEmail, amount, method, status, reason, earnings } = req.body;
     const email = (rawEmail || '').toLowerCase();
-    const user = db.users.findByEmail(email);
+    const user = await Promise.resolve(db.users.findByEmail(email));
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     switch (type) {

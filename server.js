@@ -18,11 +18,16 @@ const app  = express();
 const PORT = parseInt(process.env.PORT, 10) || 4000;
 
 // ── Initialise Database ─────────────────────────────────────
-db.init();
-require('./services/tenant-store').init();
+async function bootDatabase() {
+  await Promise.resolve(db.init());
+  require('./services/tenant-store').init();
+}
 
 // Clean up expired sessions and OTP codes every hour
-setInterval(() => { db.sessions.cleanup(); db.otpCodes.cleanup(); }, 60 * 60 * 1000);
+setInterval(() => {
+  Promise.resolve(db.sessions.cleanup()).catch((err) => console.warn('[DB] Session cleanup failed:', err.message));
+  Promise.resolve(db.otpCodes.cleanup()).catch((err) => console.warn('[DB] OTP cleanup failed:', err.message));
+}, 60 * 60 * 1000);
 
 // ── Initialise Cron Jobs ────────────────────────────────────
 require('./services/cron').init();
@@ -157,9 +162,10 @@ app.get('/', (req, res) => {
   res.json({ name: 'ZEN ASSETS API', status: 'running', docs: '/api/health' });
 });
 
-app.get('/api/platform/config', (req, res) => {
+app.get('/api/platform/config', async (req, res) => {
   try {
-    res.json({ config: db.platformSettings.get() });
+    const config = await Promise.resolve(db.platformSettings.get());
+    res.json({ config });
   } catch (e) {
     res.json({ config: { registration: true, trading: true, withdrawals: true, maintenance: false } });
   }
@@ -168,7 +174,7 @@ app.get('/api/platform/config', (req, res) => {
 app.get('/api/health', async (req, res) => {
   let dbOk = false;
   try {
-    db.raw().prepare('SELECT 1 as ok').get();
+    await Promise.resolve(db.users.count());
     dbOk = true;
   } catch (e) {
     console.error('[HEALTH] DB check failed:', e.message);
@@ -253,23 +259,18 @@ app.use((err, req, res, next) => {
 });
 
 // ── Start ───────────────────────────────────────────────────
-const server = app.listen(PORT, () => {
-  console.log(`
-╔══════════════════════════════════════════════════════╗
-║  ZEN ASSETS Backend Server                           ║
-║  Port: ${PORT}                                         ║
-║  Env:  ${process.env.NODE_ENV || 'development'}                                ║
-║  DB:   ${process.env.DB_PATH || './data/zen_assets.db'}                    ║
-╚══════════════════════════════════════════════════════╝
-  `);
-});
+let server = null;
 
 function shutdown(signal) {
   console.log(`[SERVER] ${signal} received — shutting down`);
+  if (!server) {
+    process.exit(0);
+    return;
+  }
   server.close(() => {
     try {
       const raw = db.raw();
-      if (raw) raw.pragma('wal_checkpoint(TRUNCATE)');
+      if (raw && typeof raw.pragma === 'function') raw.pragma('wal_checkpoint(TRUNCATE)');
     } catch (e) {
       console.warn('[SERVER] WAL checkpoint failed:', e.message);
     }
@@ -279,5 +280,23 @@ function shutdown(signal) {
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+bootDatabase()
+  .then(() => {
+    server = app.listen(PORT, () => {
+      console.log(`
+╔══════════════════════════════════════════════════════╗
+║  ZEN ASSETS Backend Server                           ║
+║  Port: ${PORT}                                         ║
+║  Env:  ${process.env.NODE_ENV || 'development'}                                ║
+║  DB:   ${process.env.DB_PATH || './data/zen_assets.db'}                    ║
+╚══════════════════════════════════════════════════════╝
+  `);
+    });
+  })
+  .catch((err) => {
+    console.error('[SERVER] Database failed to start:', err.message);
+    process.exit(1);
+  });
 
 module.exports = app;

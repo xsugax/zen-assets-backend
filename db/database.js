@@ -104,6 +104,11 @@ function migrateSchema() {
     db.exec('ALTER TABLE transactions ADD COLUMN admin_id TEXT');
     console.log('[DB] Added transactions.admin_id column');
   }
+  try {
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users(lower(email))');
+  } catch (err) {
+    console.warn('[DB] Could not enforce one account per email:', err.message);
+  }
 }
 
 function createTables() {
@@ -287,7 +292,7 @@ function prepareStatements() {
     INSERT INTO users (id, email, password_hash, full_name, role, tier, status, email_verified)
     VALUES (?, ?, ?, ?, 'user', ?, 'active', ?)
   `);
-  _stmts.userByEmail = db.prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
+  _stmts.userByEmail = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?) LIMIT 1');
   _stmts.userById = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
   _stmts.sessionInsert = db.prepare(`
     INSERT INTO sessions (user_id, token_jti, ip_address, user_agent, expires_at)
@@ -368,6 +373,21 @@ const users = {
     const name = (fullName || '').trim();
     if (!name) return;
     db.prepare('UPDATE users SET full_name = ? WHERE id = ?').run(name, userId);
+  },
+  updateCredentials(userId, { passwordHash, fullName, tier }) {
+    db.prepare('UPDATE users SET password_hash = ?, full_name = ?, tier = ? WHERE id = ?')
+      .run(passwordHash, String(fullName || '').trim(), tier, userId);
+  },
+  markVerified(userId) {
+    db.prepare("UPDATE users SET email_verified = 1, status = 'active' WHERE id = ?").run(userId);
+  },
+  setPasswordHash(userId, passwordHash) {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
+  },
+  setBroker(userId, brokerId) {
+    try {
+      db.prepare('UPDATE users SET broker_id = ? WHERE id = ?').run(brokerId, userId);
+    } catch (_) { /* broker_id is optional on older databases */ }
   },
   getSettings(userId) {
     const row = db.prepare('SELECT settings_json FROM users WHERE id = ?').get(userId);
@@ -497,12 +517,18 @@ const otpCodes = {
     const r = db.prepare("DELETE FROM otp_codes WHERE expires_at <= datetime('now') OR used = 1").run();
     if (r.changes > 0) console.log(`[DB] Cleaned up ${r.changes} OTP codes`);
   },
+  deleteForUser(userId) {
+    db.prepare('DELETE FROM otp_codes WHERE user_id = ?').run(userId);
+  },
 };
 
 // ── Wallets ─────────────────────────────────────────────────
 const wallets = {
   findByUser(userId) {
     return _stmts.walletByUser.get(userId) || null;
+  },
+  deleteForUser(userId) {
+    db.prepare('DELETE FROM wallets WHERE user_id = ?').run(userId);
   },
   create(userId, initialDeposit = 0) {
     const walletId = crypto.randomUUID();

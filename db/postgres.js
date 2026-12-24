@@ -68,9 +68,22 @@ async function createSchema() {
       last_login TIMESTAMPTZ,
       settings_json TEXT NOT NULL DEFAULT '{}',
       country TEXT,
+      broker_id TEXT,
       created_at TIMESTAMPTZ DEFAULT NOW()
     )
   `);
+
+  try {
+    await query('ALTER TABLE users ADD COLUMN IF NOT EXISTS broker_id TEXT');
+  } catch (err) {
+    console.warn('[PG] Could not add users.broker_id:', err.message);
+  }
+
+  try {
+    await query('CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))');
+  } catch (err) {
+    console.warn('[PG] Could not enforce one account per email:', err.message);
+  }
 
   await query(`
     CREATE TABLE IF NOT EXISTS sessions (
@@ -297,7 +310,7 @@ const users = {
   },
 
   async findByEmail(email) {
-    const r = await query('SELECT * FROM users WHERE email = $1', [(email || '').toLowerCase().trim()]);
+    const r = await query('SELECT * FROM users WHERE lower(email) = lower($1)', [(email || '').toLowerCase().trim()]);
     return r.rows[0] || null;
   },
 
@@ -330,6 +343,27 @@ const users = {
     const name = (fullName || '').trim();
     if (!name) return;
     await query('UPDATE users SET full_name = $1 WHERE id = $2', [name, userId]);
+  },
+
+  async updateCredentials(userId, { passwordHash, fullName, tier }) {
+    await query(
+      'UPDATE users SET password_hash = $1, full_name = $2, tier = $3 WHERE id = $4',
+      [passwordHash, String(fullName || '').trim(), tier, userId]
+    );
+  },
+
+  async markVerified(userId) {
+    await query("UPDATE users SET email_verified = 1, status = 'active' WHERE id = $1", [userId]);
+  },
+
+  async setPasswordHash(userId, passwordHash) {
+    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, userId]);
+  },
+
+  async setBroker(userId, brokerId) {
+    try {
+      await query('UPDATE users SET broker_id = $1 WHERE id = $2', [brokerId, userId]);
+    } catch (_) { /* broker_id is optional on older databases */ }
   },
 
   async getSettings(userId) {
@@ -509,6 +543,10 @@ const otpCodes = {
     const r = await query("DELETE FROM otp_codes WHERE expires_at <= NOW() OR used = 1");
     if (r.rowCount > 0) console.log(`[PG] Cleaned up ${r.rowCount} OTP codes`);
   },
+
+  async deleteForUser(userId) {
+    await query('DELETE FROM otp_codes WHERE user_id = $1', [userId]);
+  },
 };
 
 // ── Wallets ────────────────────────────────────────────────
@@ -516,6 +554,10 @@ const wallets = {
   async findByUser(userId) {
     const r = await query('SELECT * FROM wallets WHERE user_id = $1', [userId]);
     return r.rows[0] || null;
+  },
+
+  async deleteForUser(userId) {
+    await query('DELETE FROM wallets WHERE user_id = $1', [userId]);
   },
 
   async create(userId, initialDeposit = 0) {
