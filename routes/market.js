@@ -8,7 +8,8 @@ const express = require('express');
 const router = express.Router();
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
-const QUOTE_TTL_MS = 1200;
+const QUOTE_TTL_MS = 8000;
+const QUOTE_DEADLINE_MS = 6000;
 const KLINE_TTL_MS = 8000;
 
 const ASSETS = [
@@ -61,6 +62,7 @@ const BINANCE_HOSTS = [
 
 let quoteCache = { ts: 0, quotes: [] };
 let quoteInflight = null;
+
 const klineCache = new Map();
 
 function num(value) {
@@ -195,17 +197,31 @@ async function loadQuotes() {
 }
 
 async function getQuotes() {
-  if (quoteCache.quotes.length && Date.now() - quoteCache.ts < QUOTE_TTL_MS) {
-    return quoteCache.quotes;
+  const age = Date.now() - quoteCache.ts;
+  const fresh = quoteCache.quotes.length && age < QUOTE_TTL_MS;
+  if (fresh) return quoteCache.quotes;
+  if (quoteInflight && Date.now() - quoteInflight.started < QUOTE_DEADLINE_MS) {
+    if (quoteCache.quotes.length) return quoteCache.quotes;
+    return quoteInflight.promise;
   }
-  if (quoteInflight) return quoteInflight;
-  quoteInflight = loadQuotes()
-    .then((quotes) => {
-      if (quotes.length) quoteCache = { ts: Date.now(), quotes };
-      return quoteCache.quotes.length ? quoteCache.quotes : quotes;
-    })
-    .finally(() => { quoteInflight = null; });
-  return quoteInflight;
+  const started = Date.now();
+  let timer;
+  const promise = Promise.race([
+    loadQuotes(),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), QUOTE_DEADLINE_MS);
+    }),
+  ]).then((quotes) => {
+    clearTimeout(timer);
+    const used = Array.isArray(quotes) && quotes.length ? quotes : quoteCache.quotes;
+    if (used.length) quoteCache = { ts: Date.now(), quotes: used };
+    return used;
+  }).finally(() => {
+    if (quoteInflight && quoteInflight.promise === promise) quoteInflight = null;
+  });
+  quoteInflight = { started, promise };
+  if (quoteCache.quotes.length) return quoteCache.quotes;
+  return promise;
 }
 
 function yahooInterval(interval) {

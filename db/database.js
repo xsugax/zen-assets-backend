@@ -109,6 +109,17 @@ function migrateSchema() {
   } catch (err) {
     console.warn('[DB] Could not enforce one account per email:', err.message);
   }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS user_notices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
 }
 
 function createTables() {
@@ -734,9 +745,23 @@ const broadcasts = {
         if (!Array.isArray(list) || list.length === 0) return true;
         return list.some((e) => String(e).toLowerCase() === norm);
       } catch {
-        return true;
+        return false;
       }
     }).slice(0, limit);
+  },
+};
+
+const notices = {
+  create(userId, kind, title, body) {
+    const info = db.prepare(
+      'INSERT INTO user_notices (user_id, kind, title, body) VALUES (?, ?, ?, ?)'
+    ).run(userId, kind, title, String(body || '').slice(0, 280));
+    return info.lastInsertRowid;
+  },
+  listForUser(userId, limit = 20) {
+    return db.prepare(
+      'SELECT id, kind, title, body, created_at FROM user_notices WHERE user_id = ? ORDER BY id DESC LIMIT ?'
+    ).all(userId, limit);
   },
 };
 
@@ -782,5 +807,6 @@ module.exports = {
   trades,
   audit,
   broadcasts,
+  notices,
   platformSettings,
 };

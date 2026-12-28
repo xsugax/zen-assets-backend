@@ -105,6 +105,7 @@ router.post('/deposit', async (req, res) => {
     db.audit.log(req.user.id, 'wallet.deposit_requested', {
       amount, method, reference, txId,
     }, 'info', req.ip);
+    db.notices.create(req.user.id, 'deposit', 'Deposit in review', 'Your $' + Number(amount).toFixed(2) + ' deposit is waiting for a match.');
 
     const user = db.users.findById(req.user.id);
     const rail = depositRail(method);
@@ -195,6 +196,7 @@ router.post('/withdraw', async (req, res) => {
       notes: notes || `Withdrawal to ${method}: ${address || 'N/A'}`,
     });
 
+    db.notices.create(req.user.id, 'withdraw', 'Withdrawal in review', 'Your $' + withdrawAmount.toFixed(2) + ' withdrawal is waiting for review.');
     db.audit.log(req.user.id, 'wallet.withdrawal_requested', {
       amount, method, address, txId,
     }, 'warn', req.ip);

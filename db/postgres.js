@@ -204,6 +204,17 @@ async function createSchema() {
   `);
 
   await query(`
+    CREATE TABLE IF NOT EXISTS user_notices (
+      id SERIAL PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+
+  await query(`
     CREATE TABLE IF NOT EXISTS kyc_documents (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -783,9 +794,26 @@ const broadcasts = {
         const list = JSON.parse(b.recipient_emails || '[]');
         if (!Array.isArray(list) || list.length === 0) return true;
         return list.some((e) => String(e).toLowerCase() === norm);
-      } catch { return true; }
+      } catch { return false; }
     });
     return filtered.slice(0, limit);
+  },
+};
+
+const notices = {
+  async create(userId, kind, title, body) {
+    const r = await query(
+      'INSERT INTO user_notices (user_id, kind, title, body) VALUES ($1, $2, $3, $4) RETURNING id',
+      [userId, kind, title, String(body || '').slice(0, 280)]
+    );
+    return r.rows[0] && r.rows[0].id;
+  },
+  async listForUser(userId, limit = 20) {
+    const r = await query(
+      'SELECT id, kind, title, body, created_at FROM user_notices WHERE user_id = $1 ORDER BY id DESC LIMIT $2',
+      [userId, limit]
+    );
+    return r.rows;
   },
 };
 
@@ -849,5 +877,6 @@ module.exports = {
   trades,
   audit,
   broadcasts,
+  notices,
   platformSettings,
 };
